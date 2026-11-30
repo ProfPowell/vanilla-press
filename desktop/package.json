@@ -1,0 +1,9 @@
+{
+  "name": "vanilla-press-desktop",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

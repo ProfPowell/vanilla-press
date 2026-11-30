@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
 
-// Direct children of pid; pgrep exits 1 when there are none.
+// Direct children of pid. pgrep exits 1 when there are none; any other
+// failure (missing binary, other codes) rejects so it cannot pass for "none".
 function runPgrep(pid) {
-  return new Promise((resolve) => {
-    execFile('pgrep', ['-P', String(pid)], (err, stdout) => {
-      resolve(String(stdout || '').split('\n').map((s) => Number(s.trim())).filter(Boolean));
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/pgrep', ['-P', String(pid)], (err, stdout) => {
+      if (err && err.code !== 1) return reject(err);
+      resolve(String(stdout || '').split('\n').map((x) => Number(x.trim())).filter(Boolean));
     });
   });
 }
@@ -38,35 +40,78 @@ function waitFor(exited, ms) {
   });
 }
 
-// SIGKILL a process's group; fall back to the plain pid when the group kill
-// is not possible. A process that is already gone is fine.
-function killGroup(kill, pid) {
-  try { kill(-pid, 'SIGKILL'); return; } catch (e) {
+// Signal a process's group; fall back to the plain pid when the group
+// signal is not possible. A process that is already gone is fine.
+function signalGroup(kill, pid, signal) {
+  try { kill(-pid, signal); return; } catch (e) {
     if (e?.code !== 'ESRCH' && e?.code !== 'EPERM') return;
   }
-  try { kill(pid, 'SIGKILL'); } catch { /* gone */ }
+  try { kill(pid, signal); } catch { /* gone */ }
 }
 
-export async function stopServer(handle, { graceMs = 15000, secondMs = 3000, kill = process.kill } = {}) {
+const isAlive = (kill, pid) => { try { kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const inFlight = new WeakMap();
+
+// Concurrent calls on one handle share one sequence: a second SIGTERM inside
+// the grace window would make `vp app` skip its graceful shutdown.
+export function stopServer(handle, opts = {}) {
+  if (inFlight.has(handle)) return inFlight.get(handle);
+  const p = runStop(handle, opts).finally(() => inFlight.delete(handle));
+  inFlight.set(handle, p);
+  return p;
+}
+
+async function runStop(handle, {
+  graceMs = 15000, secondMs = 3000, reapMs = 3000, kill = process.kill, pgrep, onWarning = () => {},
+} = {}) {
   const { child, exited } = handle;
   const pid = child.pid;
   if (hasExited(child)) return 'clean';
 
+  let partial = false;
+  const snapshot = new Set();
+  const refresh = async () => {
+    try { for (const d of await descendants(pid, { pgrep })) snapshot.add(d); } catch (e) {
+      partial = true;
+      onWarning(`descendant sweep incomplete (pgrep): ${e.message}`);
+    }
+  };
+
   const term = () => {
     try { kill(pid, 'SIGTERM'); return true; } catch (e) { return e?.code !== 'ESRCH'; }
   };
-  if (!term()) return 'clean';
-  if (await waitFor(exited, graceMs)) return 'clean';
+
+  // Anything the server left running after it exits, on any path, is stopped:
+  // SIGTERM to its group, SIGKILL after reapMs.
+  const reap = async () => {
+    const left = [...snapshot].filter((d) => isAlive(kill, d));
+    for (const d of left) signalGroup(kill, d, 'SIGTERM');
+    const end = Date.now() + reapMs;
+    let rest = left;
+    while (rest.length && Date.now() < end) {
+      await sleep(50);
+      rest = rest.filter((d) => isAlive(kill, d));
+    }
+    for (const d of rest) signalGroup(kill, d, 'SIGKILL');
+  };
+
+  await refresh();
+  if (!term()) { await reap(); return 'clean'; }
+  if (await waitFor(exited, graceMs)) { await reap(); return 'clean'; }
 
   // `vp app` exits at once on a second signal and kills its previews.
+  await refresh();
   term();
-  if (await waitFor(exited, secondMs)) return 'second-signal';
+  if (await waitFor(exited, secondMs)) { await reap(); return 'second-signal'; }
 
-  // Last resort. Collect descendants BEFORE killing: once the parent dies its
-  // children are reparented and pgrep -P can no longer find them.
-  const kids = await descendants(pid);
-  killGroup(kill, pid);
-  for (const d of kids) killGroup(kill, d);
+  // Last resort. Descendants are collected BEFORE killing: once the parent dies
+  // its children are reparented and pgrep -P can no longer find them.
+  await refresh();
+  signalGroup(kill, pid, 'SIGKILL');
+  for (const d of snapshot) signalGroup(kill, d, 'SIGKILL');
   await waitFor(exited, 1000);
+  if (partial) onWarning('server killed, but its descendants may not all have been found');
   return 'killed';
 }

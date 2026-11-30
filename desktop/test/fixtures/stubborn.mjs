@@ -9,6 +9,7 @@ const mode = process.env.STUBBORN;
 let count = 0;
 process.on('SIGTERM', () => {
   count += 1;
+  console.log(`term ${count}`);
   if (mode === '0' || (mode === 'second' && count >= 2)) process.exit(0);
 });
 setInterval(() => {}, 1 << 30);

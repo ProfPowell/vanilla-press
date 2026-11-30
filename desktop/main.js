@@ -1,0 +1,421 @@
+// The Vanilla Press Mac app: a window, a menu-bar icon and supervision of
+// `node bin/vp.js app`, which runs as a child process with the owner's Node.
+import { app, BrowserWindow, Menu, Tray, shell, ipcMain } from 'electron';
+import { execFile } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { readLoginShellEnv, findNode, satisfiesEngines } from './lib/shell-env.js';
+import { tailLines } from './lib/log.js';
+import { probePort, startServer, waitReady } from './lib/server.js';
+import { stopServer } from './lib/stop.js';
+import { isAppUrl } from './lib/links.js';
+import { loadWindowState, saveWindowState } from './lib/window-state.js';
+import { decideStart } from './lib/start-decision.js';
+
+const HERE = import.meta.dirname;
+const HOME_PORT = 3017;
+const PORT = Number(process.env.VP_DESKTOP_PORT) || HOME_PORT;
+const LOG_DIR = process.env.VP_DESKTOP_LOG_DIR || join(homedir(), 'Library', 'Logs', 'Vanilla Press');
+const LOG_PATH = join(LOG_DIR, 'vanilla-press.log');
+const SMOKE = process.env.VP_DESKTOP_SMOKE === '1';
+const WATCH_MS = 5000;
+
+// Dev runs keep Chromium's profile (and the single-instance lock) out of the real app's.
+if (!app.isPackaged && process.env.VP_CONFIG_DIR) {
+  app.setPath('userData', join(process.env.VP_CONFIG_DIR, 'desktop-electron'));
+}
+
+let win = null;
+let tray = null;
+let quitting = false;
+let stopDone = false;
+let smokeCode = 0;
+let gen = 0; // bumps on every (re)start; stale exits and timers check it
+let watchTimer = null;
+
+// mode: 'starting' | 'running' | 'attached' | 'stopped' | 'error'
+// retiring: a handle Restart is still stopping, so Quit can finish that stop too.
+const state = { mode: 'starting', url: null, handle: null, retiring: null, env: null, nodePath: null };
+
+function sourceDir() {
+  // Task 6 adds source.json for the packaged app; VP_SOURCE always wins.
+  return resolve(process.env.VP_SOURCE || join(HERE, '..'));
+}
+
+function note(msg) {
+  try {
+    mkdirSync(LOG_DIR, { recursive: true });
+    appendFileSync(LOG_PATH, `[desktop] ${msg}\n`);
+  } catch { /* logging never crashes the shell */ }
+}
+
+function smoke(ok, detail) {
+  if (!SMOKE || smoke.done) return;
+  smoke.done = true;
+  process.stdout.write(`SMOKE ${ok ? 'ok' : 'fail'} ${detail}\n`);
+  smokeCode = ok ? 0 : 1;
+  app.quit();
+}
+
+// ---- pages ---------------------------------------------------------------
+
+const appOrigin = () => { try { return new URL(state.url).origin; } catch { return null; } };
+
+function load(promise) {
+  return promise.then(() => true, () => false); // a newer load replaced this one
+}
+
+function showStarting() {
+  if (win) load(win.loadFile(join(HERE, 'pages', 'starting.html')));
+}
+
+async function showEditor(url) {
+  state.url = url;
+  refreshTray();
+  if (win && await load(win.loadURL(url))) smoke(true, url);
+}
+
+async function showStopped({ title = 'Vanilla Press stopped', detail = '', exit = '', restart = true, log = true }) {
+  refreshTray();
+  if (!win) return smoke(false, `${title} ${detail}`.trim());
+  const query = { title, detail, exit, log: log ? tailLines(LOG_PATH, 40) : '', restart: restart ? '1' : '' };
+  await load(win.loadFile(join(HERE, 'pages', 'stopped.html'), { query }));
+  smoke(false, [title, detail, exit].filter(Boolean).join(' — '));
+}
+
+const exitText = ({ code, signal }) => (signal ? `Stopped by signal ${signal}.` : `Exit code ${code}.`);
+
+// ---- starting ------------------------------------------------------------
+
+// The login-shell env and node, read once; re-read only after a failure.
+async function prepare() {
+  if (state.env) return true;
+  let env, node;
+  try {
+    env = await readLoginShellEnv();
+  } catch (e) {
+    note(`login shell: ${e.message}`);
+    await showStopped({ title: 'Vanilla Press could not start', detail: `Could not read your login shell's environment: ${e.message}`, log: false });
+    return false;
+  }
+  try {
+    node = await findNode(env);
+  } catch (e) {
+    note(e.message);
+    await showStopped({ title: 'Vanilla Press could not start', detail: `${e.message}. Install Node, then Restart.`, log: false });
+    return false;
+  }
+  let range;
+  try {
+    range = JSON.parse(readFileSync(join(sourceDir(), 'package.json'), 'utf8')).engines?.node;
+  } catch (e) {
+    note(`source folder: ${e.message}`);
+    await showStopped({ title: 'Vanilla Press could not start', detail: `No Vanilla Press found in ${sourceDir()}: ${e.message}`, log: false });
+    return false;
+  }
+  if (range) {
+    const check = satisfiesEngines(node.version, range);
+    if (check.warning) note(check.warning);
+    if (!check.ok) {
+      note(`node ${node.version} at ${node.path} does not satisfy ${range}`);
+      await showStopped({
+        title: 'Vanilla Press could not start',
+        detail: `The node on your login shell's PATH (${node.version}, ${node.path}) is older than Vanilla Press needs (${range}).`,
+        log: false,
+      });
+      return false;
+    }
+  } else {
+    note('package.json has no engines.node; node version not checked');
+  }
+  state.env = env;
+  state.nodePath = node.path;
+  return true;
+}
+
+async function boot() {
+  const my = ++gen;
+  stopWatch();
+  state.mode = 'starting';
+  state.url = null;
+  refreshTray();
+  showStarting();
+  if (!(await prepare()) || my !== gen) {
+    if (my === gen) { state.mode = 'stopped'; refreshTray(); }
+    return;
+  }
+  const decision = decideStart(await probePort(PORT), PORT);
+  if (my !== gen) return;
+  if (decision.mode === 'error') {
+    state.mode = 'error';
+    note(decision.message);
+    return showStopped({ title: 'Vanilla Press could not start', detail: decision.message, restart: false, log: false });
+  }
+  if (decision.mode === 'attach') {
+    state.mode = 'attached';
+    note(`attached to the Vanilla Press already on port ${PORT}`);
+    startWatch(my);
+    return showEditor(`http://127.0.0.1:${PORT}`);
+  }
+  await startManaged(my);
+}
+
+async function startManaged(my) {
+  const env = { ...state.env };
+  if (process.env.VP_CONFIG_DIR) env.VP_CONFIG_DIR = process.env.VP_CONFIG_DIR;
+  let handle;
+  try {
+    handle = startServer({ sourceDir: sourceDir(), port: PORT, env, logPath: LOG_PATH, nodePath: state.nodePath });
+  } catch (e) {
+    note(`could not start: ${e.message}`);
+    state.mode = 'stopped';
+    return showStopped({ detail: `Could not start Vanilla Press: ${e.message}` });
+  }
+  state.handle = handle;
+  handle.exited.then((r) => {
+    note(`Vanilla Press exited (${r.signal || `code ${r.code}`})`);
+    if (quitting || my !== gen) return;
+    state.mode = 'stopped';
+    showStopped({ detail: 'Vanilla Press stopped unexpectedly.', exit: exitText(r) });
+  });
+  try {
+    const url = await handle.url;
+    await waitReady(url, { exited: handle.exited });
+    if (my !== gen || quitting) return;
+    state.mode = 'running';
+    await showEditor(url);
+  } catch (e) {
+    if (my !== gen || quitting) return;
+    note(e.message);
+    if (handle.child.exitCode === null && handle.child.signalCode === null) {
+      // Timed out but still running: stop it so Restart starts clean.
+      gen++; // the exit this causes is not "unexpected"
+      await stopServer(handle, { onWarning: note });
+      state.mode = 'stopped';
+      return showStopped({ detail: e.message });
+    }
+    // It exited: the exited handler shows the stopped page with the exit code.
+  }
+}
+
+// Attached: notice when the Vanilla Press started elsewhere goes away.
+function startWatch(my) {
+  let misses = 0;
+  const tick = async () => {
+    const port = Number(new URL(state.url || `http://127.0.0.1:${PORT}`).port);
+    const r = await probePort(port);
+    if (my !== gen || state.mode !== 'attached') return;
+    misses = r === 'vanilla-press' ? 0 : misses + 1;
+    if (misses >= 2) {
+      state.mode = 'stopped';
+      note('the attached Vanilla Press stopped responding');
+      return showStopped({ detail: 'The Vanilla Press started elsewhere stopped responding.', log: false });
+    }
+    watchTimer = setTimeout(tick, WATCH_MS);
+  };
+  watchTimer = setTimeout(tick, WATCH_MS);
+}
+
+function stopWatch() {
+  clearTimeout(watchTimer);
+  watchTimer = null;
+}
+
+async function restart() {
+  if (quitting) return;
+  const old = state.handle;
+  state.handle = null;
+  gen++; // the old server's exit is expected
+  state.mode = 'starting';
+  showStarting();
+  if (old) {
+    state.retiring = old;
+    await stopServer(old, { onWarning: note });
+    state.retiring = null;
+  }
+  if (!quitting) boot();
+}
+
+function showLog() {
+  execFile('/usr/bin/open', ['-a', 'Console', LOG_PATH], (err) => {
+    if (err) shell.openPath(LOG_PATH);
+  });
+}
+
+// ---- window --------------------------------------------------------------
+
+function saveBounds() {
+  if (!win || win.isDestroyed()) return;
+  try { saveWindowState(win.getNormalBounds(), process.env); } catch (e) { note(`window state: ${e.message}`); }
+}
+
+function createWindow({ show }) {
+  win = new BrowserWindow({
+    ...loadWindowState(process.env),
+    minWidth: 640,
+    minHeight: 480,
+    show: false,
+    title: 'Vanilla Press',
+    webPreferences: {
+      preload: join(HERE, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  if (show) win.once('ready-to-show', () => win.show());
+  let t;
+  const later = () => { clearTimeout(t); t = setTimeout(saveBounds, 500); };
+  win.on('resize', later);
+  win.on('move', later);
+  win.on('close', (e) => {
+    saveBounds();
+    if (quitting) return;
+    e.preventDefault(); // closing keeps the server running
+    win.hide();
+    app.dock?.hide();
+  });
+  win.on('closed', () => { win = null; });
+}
+
+function showWindow() {
+  app.dock?.show();
+  if (!win) createWindow({ show: true });
+  win.show();
+  win.focus();
+}
+
+// Every webContents (the window and any it opens): non-app urls leave for the browser.
+function guardLinks(contents) {
+  const external = (url) => {
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+  };
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAppUrl(url, appOrigin())) return { action: 'allow' };
+    external(url);
+    return { action: 'deny' };
+  });
+  contents.on('will-navigate', (e, legacyUrl) => {
+    const url = e.url ?? legacyUrl;
+    if (isAppUrl(url, appOrigin())) return;
+    e.preventDefault();
+    external(url);
+  });
+}
+
+function appMenu() {
+  const nav = (dir) => () => {
+    const h = BrowserWindow.getFocusedWindow()?.webContents.navigationHistory;
+    if (dir < 0 ? h?.canGoBack() : h?.canGoForward()) dir < 0 ? h.goBack() : h.goForward();
+  };
+  return Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { label: 'Back', accelerator: 'CmdOrCtrl+[', click: nav(-1) },
+        { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: nav(1) },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'toggleDevTools' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]);
+}
+
+// ---- menu bar ------------------------------------------------------------
+
+const LOGIN_MARK = () => join(app.getPath('userData'), 'login-item.json');
+
+function setStartAtLogin(on) {
+  if (!app.isPackaged) return; // a dev Electron binary never becomes a login item
+  app.setLoginItemSettings({ openAtLogin: on, openAsHidden: true });
+}
+
+function firstRunLoginItem() {
+  if (!app.isPackaged || existsSync(LOGIN_MARK())) return;
+  setStartAtLogin(true); // on by default, the first time only
+  try { writeFileSync(LOGIN_MARK(), JSON.stringify({ initialized: true }) + '\n'); } catch (e) { note(e.message); }
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const notes = [];
+  if (state.mode === 'attached') notes.push('Attached to a Vanilla Press started elsewhere');
+  if (state.mode === 'starting') notes.push('Starting…');
+  if (state.mode === 'stopped' || state.mode === 'error') notes.push('Vanilla Press stopped');
+  const port = state.url ? Number(new URL(state.url).port) : null;
+  if (port && port !== HOME_PORT && (state.mode === 'running' || state.mode === 'attached')) {
+    notes.push(`Running on port ${port}, not ${HOME_PORT}`);
+  }
+  const live = state.mode === 'running' || state.mode === 'attached';
+  tray.setToolTip(['Vanilla Press', ...notes].join(' — '));
+  tray.setContextMenu(Menu.buildFromTemplate([
+    ...notes.map((label) => ({ label, enabled: false })),
+    ...(notes.length ? [{ type: 'separator' }] : []),
+    { label: 'Open Vanilla Press', click: showWindow },
+    { label: 'Open in Browser', enabled: live && !!state.url, click: () => shell.openExternal(state.url) },
+    { label: 'Restart Vanilla Press', visible: state.mode !== 'attached', click: restart },
+    { label: 'Show Log', click: showLog },
+    {
+      label: 'Start at Login',
+      type: 'checkbox',
+      enabled: app.isPackaged,
+      checked: app.isPackaged && app.getLoginItemSettings().openAtLogin,
+      click: (item) => { setStartAtLogin(item.checked); refreshTray(); },
+    },
+    { type: 'separator' },
+    { label: 'Quit Vanilla Press', click: () => app.quit() },
+  ]));
+}
+
+// ---- lifetime ------------------------------------------------------------
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+  app.on('activate', showWindow);
+  app.on('window-all-closed', () => { /* stay in the menu bar */ });
+  app.on('web-contents-created', (_e, contents) => guardLinks(contents));
+
+  ipcMain.on('vp:restart', (e) => { if (isAppUrl(e.senderFrame?.url, null)) restart(); });
+  ipcMain.on('vp:show-log', (e) => { if (isAppUrl(e.senderFrame?.url, null)) showLog(); });
+
+  let stopping = null;
+  app.on('before-quit', (e) => {
+    quitting = true;
+    stopWatch();
+    saveBounds();
+    const handles = [state.handle, state.retiring].filter(Boolean);
+    if (stopDone || !handles.length) return; // attached or never started: leave it alone
+    e.preventDefault();
+    if (stopping) return; // stopServer runs once
+    stopping = Promise.all(handles.map((h) => stopServer(h, { onWarning: note })
+      .then((r) => note(`stopped Vanilla Press (${r})`), (err) => note(`stop failed: ${err.message}`))))
+      .finally(() => { stopDone = true; app.quit(); });
+  });
+
+  app.on('will-quit', (e) => {
+    if (SMOKE) { e.preventDefault(); app.exit(smokeCode); }
+  });
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(appMenu());
+    tray = new Tray(join(HERE, 'assets', 'trayTemplate.png'));
+    firstRunLoginItem();
+    const hidden = app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
+    if (hidden) app.dock?.hide();
+    createWindow({ show: !hidden });
+    refreshTray();
+    if (SMOKE) setTimeout(() => smoke(false, 'timed out after 60 s'), 60000).unref?.();
+    boot();
+  });
+}

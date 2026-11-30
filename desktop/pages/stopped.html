@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Vanilla Press stopped</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fbfaf7; --fg: #24211c; --muted: #6d675d; --panel: #f1eee8; --line: #ddd7cc; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1d1b18; --fg: #ece8e1; --muted: #a39d92; --panel: #282521; --line: #3a362f; } }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--fg);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.5rem; }
+  h1 { font-size: 1.4rem; font-weight: 600; margin: 0 0 .5rem; }
+  p { margin: 0 0 1rem; }
+  .muted { color: var(--muted); }
+  .actions { display: flex; gap: .5rem; margin: 1rem 0 1.5rem; }
+  button { font: inherit; padding: .35rem 1rem; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--fg); cursor: pointer; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1rem;
+    overflow: auto; max-height: 60vh; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <main>
+    <h1 id="title">Vanilla Press stopped</h1>
+    <p id="detail"></p>
+    <p id="exit" class="muted" hidden></p>
+    <div class="actions">
+      <button id="restart" type="button" hidden>Restart</button>
+      <button id="show-log" type="button">Show Log</button>
+    </div>
+    <section id="log-section" hidden>
+      <h2 class="muted" style="font-size:.9rem;font-weight:500;margin:0 0 .5rem">The end of the log</h2>
+      <pre id="log"></pre>
+    </section>
+  </main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const set = (id, text) => { const el = document.getElementById(id); el.textContent = text; el.hidden = !text; };
+  if (q.get('title')) document.getElementById('title').textContent = q.get('title');
+  set('detail', q.get('detail') || '');
+  set('exit', q.get('exit') || '');
+  document.getElementById('log').textContent = q.get('log') || '';
+  document.getElementById('log-section').hidden = !q.get('log');
+  const restart = document.getElementById('restart');
+  restart.hidden = q.get('restart') !== '1';
+  restart.addEventListener('click', () => { restart.disabled = true; window.vp?.restart(); });
+  document.getElementById('show-log').addEventListener('click', () => window.vp?.showLog());
+</script>
+</body>
+</html>

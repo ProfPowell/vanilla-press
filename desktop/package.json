@@ -4,6 +4,10 @@
   "type": "module",
   "main": "main.js",
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
   }
 }

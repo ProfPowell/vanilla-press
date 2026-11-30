@@ -47,3 +47,11 @@ test('tailLines returns the last 40 of 100 lines', () => {
 test('tailLines of a missing file is empty', () => {
   assert.equal(tailLines(join(tmp(), 'nope.log')), '');
 });
+
+test('a failing write does not raise an uncaught exception', async () => {
+  const p = join(tmp(), 'vp.log');
+  const log = openLog(p);
+  log.stream.destroy(new Error('ENOSPC (simulated)'));
+  log.stream.write('after failure\n');
+  await new Promise((r) => setTimeout(r, 50));
+});

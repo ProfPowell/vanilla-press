@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const entry = join(here, 'fixtures', 'fake-vp.mjs');
 const handles = [];
 const servers = [];
+const grandchildren = [];
 
 function start(extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'vp-srv-'));
@@ -34,6 +35,7 @@ after(async () => {
   for (const h of handles) {
     try { process.kill(-h.child.pid, 'SIGKILL'); } catch { /* gone */ }
   }
+  for (const pid of grandchildren) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
   for (const s of servers) s.close();
 });
 
@@ -119,4 +121,29 @@ test('an external SIGKILL settles exited with signal SIGKILL', async () => {
   process.kill(-h.child.pid, 'SIGKILL');
   const r = await h.exited;
   assert.equal(r.signal, 'SIGKILL');
+});
+
+test('exited settles promptly even when a grandchild holds the pipes', async () => {
+  const pidfile = join(mkdtempSync(join(tmpdir(), 'vp-gc-')), 'pid');
+  const t0 = Date.now();
+  const h = start({ FAKE_GRANDCHILD: pidfile });
+  const r = await h.exited;
+  const took = Date.now() - t0;
+  if (existsSync(pidfile)) grandchildren.push(Number(readFileSync(pidfile, 'utf8')));
+  assert.equal(r.code, 0);
+  assert.ok(took < 1000, `exited took ${took} ms`);
+});
+
+test('startServer without env still passes the parent environment (PATH)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-srv-'));
+  const h = startServer({ sourceDir: dir, port: 0, entry, nodePath: process.execPath, logPath: join(dir, 'l.log') });
+  handles.push(h);
+  await h.url;
+});
+
+test('a spawn error rejects url with the error message', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-srv-'));
+  const h = startServer({ sourceDir: dir, port: 0, entry, nodePath: '/nonexistent/node', logPath: join(dir, 'l.log'), env: process.env });
+  await assert.rejects(h.url, /ENOENT/);
+  await h.exited;
 });

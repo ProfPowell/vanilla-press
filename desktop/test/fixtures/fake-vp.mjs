@@ -1,5 +1,7 @@
 // Stands in for `vp app`: serves /api/health, prints the ready line, stays up until SIGTERM.
 import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 
 if (process.env.FAKE_EXIT === '1') {
   console.error('SyntaxError: boom');
@@ -23,6 +25,13 @@ const server = http.createServer((req, res) => {
 
 server.listen(port, '127.0.0.1', () => {
   console.log(`Vanilla Press is running at http://127.0.0.1:${server.address().port}`);
+  // FAKE_GRANDCHILD=<pidfile>: leave a detached grandchild holding our stdout/stderr, then exit.
+  if (process.env.FAKE_GRANDCHILD) {
+    const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit' });
+    writeFileSync(process.env.FAKE_GRANDCHILD, String(gc.pid));
+    gc.unref();
+    setTimeout(() => process.exit(0), 100);
+  }
 });
 
 process.on('SIGTERM', () => server.close(() => process.exit(0)));

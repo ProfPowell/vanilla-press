@@ -22,7 +22,7 @@ export async function probePort(port, { fetch: fetchFn = globalThis.fetch, host 
   }
 }
 
-export function startServer({ sourceDir, port = 3017, env, logPath, entry = 'bin/vp.js', nodePath = 'node' }) {
+export function startServer({ sourceDir, port = 3017, logPath, entry = 'bin/vp.js', nodePath = 'node', env = process.env }) {
   const log = openLog(logPath);
   const child = spawn(nodePath, [entry, 'app', '--port', String(port)], {
     cwd: sourceDir,
@@ -37,20 +37,25 @@ export function startServer({ sourceDir, port = 3017, env, logPath, entry = 'bin
 
   const exited = new Promise((resolve) => {
     let settled = false;
-    const settle = (code, signal) => {
+    const settle = (code, signal, reason) => {
       if (settled) return;
       settled = true;
-      rejectUrl(new Error(`Vanilla Press exited before it was ready (${signal || `code ${code}`})`));
+      rejectUrl(new Error(reason || `Vanilla Press exited before it was ready (${signal || `code ${code}`})`));
       resolve({ code, signal });
     };
     child.on('error', (err) => {
       log.stream.write(`[desktop] could not start: ${err.message}\n`);
-      settle(null, null);
+      settle(null, null, `could not start Vanilla Press: ${err.message}`);
     });
-    // 'close' fires after stdout/stderr are drained, so the log has the final lines.
+    // Settle on 'exit': 'close' waits for every holder of the pipes, and a
+    // grandchild that inherited them can delay it indefinitely. Give the pipes
+    // a short capped moment to flush so the last lines reach the log first.
+    child.on('exit', (code, signal) => {
+      const t = setTimeout(() => settle(code, signal), 200);
+      child.once('close', () => { clearTimeout(t); settle(code, signal); });
+    });
     child.on('close', (code, signal) => {
       log.stream.end(`[desktop] exited (${signal || `code ${code}`})\n`);
-      settle(code, signal);
     });
   });
 

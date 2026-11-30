@@ -1,12 +1,18 @@
 import { createWriteStream, mkdirSync, renameSync, statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+/**
+ * Opens (rotating if needed) an append-only log. mkdir/rename can throw synchronously.
+ * Later write failures are swallowed: logging must never crash the shell.
+ */
 export function openLog(path, { maxBytes = 5 * 1024 * 1024 } = {}) {
   mkdirSync(dirname(path), { recursive: true });
   let size = 0;
   try { size = statSync(path).size; } catch { /* new file */ }
   if (size >= maxBytes) renameSync(path, path + '.1');
-  return { stream: createWriteStream(path, { flags: 'a' }), path };
+  const stream = createWriteStream(path, { flags: 'a' });
+  stream.on('error', () => {});
+  return { stream, path };
 }
 
 // The last n lines of a file, reading only its tail. '' when unreadable.

@@ -60,11 +60,16 @@ Run once per change to `desktop/`, with the installed app
 
 ## Login
 
-- [ ] Menu-bar icon → Start at Login is checked (on by default the first time).
+- [ ] Menu-bar icon → Start at Login is checked (on by default the first time),
+      and `~/Library/LaunchAgents/com.vanillapress.desktop.plist` exists.
 - [ ] Log out and back in. The app starts with no window, only the menu-bar
       icon; Open Vanilla Press shows the editor.
-- [ ] Uncheck Start at Login, log out and in: the app does not start.
-      Check it again afterwards.
+- [ ] Uncheck Start at Login (the plist is removed), log out and in: the app
+      does not start. Check it again afterwards.
+- [ ] Uncheck Start at Login. With the app running a server it started (not
+      attached), log out. The logout completes (no "Vanilla Press interrupted
+      logout"). After logging back in, `pgrep -fl 'bin/vp.js app'` shows
+      nothing. Check Start at Login again afterwards.
 
 ## Development runs (no GUI needed)
 
@@ -81,5 +86,7 @@ VP_SOURCE="$PWD/.." npx electron .
 pgrep -fl 'bin/vp.js app --port 3217'   # expect nothing
 ```
 
+Add `--hidden` after `.` to start with no window, as the login agent does; the
+SMOKE line is still printed, and the log records `smoke: window visible=false`.
 A dev Electron never registers itself as a login item; Start at Login is
 disabled there.

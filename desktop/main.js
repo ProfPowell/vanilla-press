@@ -1,6 +1,6 @@
 // The Vanilla Press Mac app: a window, a menu-bar icon and supervision of
 // `node bin/vp.js app`, which runs as a child process with the owner's Node.
-import { app, BrowserWindow, Menu, Tray, shell, ipcMain } from 'electron';
+import { app, BrowserWindow, Menu, Tray, shell, ipcMain, powerMonitor } from 'electron';
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -12,6 +12,7 @@ import { stopServer } from './lib/stop.js';
 import { isAppUrl } from './lib/links.js';
 import { loadWindowState, saveWindowState } from './lib/window-state.js';
 import { decideStart } from './lib/start-decision.js';
+import * as loginAgent from './lib/login-agent.js';
 
 const HERE = import.meta.dirname;
 const HOME_PORT = 3017;
@@ -29,6 +30,7 @@ if (!app.isPackaged && process.env.VP_CONFIG_DIR) {
 let win = null;
 let tray = null;
 let quitting = false;
+let systemQuit = false; // logout or shutdown: never hold it up
 let stopDone = false;
 let smokeCode = 0;
 let gen = 0; // bumps on every (re)start; stale exits and timers check it
@@ -53,9 +55,20 @@ function note(msg) {
 function smoke(ok, detail) {
   if (!SMOKE || smoke.done) return;
   smoke.done = true;
+  note(`smoke: window visible=${!!win?.isVisible()}`);
   process.stdout.write(`SMOKE ${ok ? 'ok' : 'fail'} ${detail}\n`);
   smokeCode = ok ? 0 : 1;
   app.quit();
+}
+
+// Fire-and-forget work: an unexpected error shows the stopped page, never an unhandled rejection.
+function safely(promise) {
+  promise.catch((e) => {
+    note(`unexpected error: ${e?.stack || e}`);
+    if (quitting) return;
+    state.mode = 'stopped';
+    showStopped({ detail: `Unexpected error: ${e?.message || e}` }).catch(() => {});
+  });
 }
 
 // ---- pages ---------------------------------------------------------------
@@ -164,6 +177,7 @@ async function boot() {
 async function startManaged(my) {
   const env = { ...state.env };
   if (process.env.VP_CONFIG_DIR) env.VP_CONFIG_DIR = process.env.VP_CONFIG_DIR;
+  if (quitting || my !== gen) return; // never spawn after Quit began
   let handle;
   try {
     handle = startServer({ sourceDir: sourceDir(), port: PORT, env, logPath: LOG_PATH, nodePath: state.nodePath });
@@ -212,9 +226,9 @@ function startWatch(my) {
       note('the attached Vanilla Press stopped responding');
       return showStopped({ detail: 'The Vanilla Press started elsewhere stopped responding.', log: false });
     }
-    watchTimer = setTimeout(tick, WATCH_MS);
+    watchTimer = setTimeout(() => safely(tick()), WATCH_MS);
   };
-  watchTimer = setTimeout(tick, WATCH_MS);
+  watchTimer = setTimeout(() => safely(tick()), WATCH_MS);
 }
 
 function stopWatch() {
@@ -234,7 +248,7 @@ async function restart() {
     await stopServer(old, { onWarning: note });
     state.retiring = null;
   }
-  if (!quitting) boot();
+  if (!quitting) safely(boot());
 }
 
 function showLog() {
@@ -302,6 +316,11 @@ function guardLinks(contents) {
     e.preventDefault();
     external(url);
   });
+  contents.on('will-redirect', (e) => {
+    if (!e.isMainFrame || isAppUrl(e.url, appOrigin())) return;
+    e.preventDefault();
+    if (/^https?:/i.test(e.url)) shell.openExternal(e.url);
+  });
 }
 
 function appMenu() {
@@ -334,9 +353,12 @@ function appMenu() {
 
 const LOGIN_MARK = () => join(app.getPath('userData'), 'login-item.json');
 
+// A user LaunchAgent that runs `open -a <app> --args --hidden` at login.
+// A dev Electron binary never becomes a login item.
 function setStartAtLogin(on) {
-  if (!app.isPackaged) return; // a dev Electron binary never becomes a login item
-  app.setLoginItemSettings({ openAtLogin: on, openAsHidden: true });
+  const bundle = loginAgent.appBundlePath(process.execPath);
+  if (!app.isPackaged || !bundle) return;
+  try { on ? loginAgent.enable(bundle) : loginAgent.disable(); } catch (e) { note(`start at login: ${e.message}`); }
 }
 
 function firstRunLoginItem() {
@@ -362,13 +384,13 @@ function refreshTray() {
     ...(notes.length ? [{ type: 'separator' }] : []),
     { label: 'Open Vanilla Press', click: showWindow },
     { label: 'Open in Browser', enabled: live && !!state.url, click: () => shell.openExternal(state.url) },
-    { label: 'Restart Vanilla Press', visible: state.mode !== 'attached', click: restart },
+    { label: 'Restart Vanilla Press', visible: state.mode !== 'attached', click: () => safely(restart()) },
     { label: 'Show Log', click: showLog },
     {
       label: 'Start at Login',
       type: 'checkbox',
       enabled: app.isPackaged,
-      checked: app.isPackaged && app.getLoginItemSettings().openAtLogin,
+      checked: app.isPackaged && loginAgent.isEnabled(),
       click: (item) => { setStartAtLogin(item.checked); refreshTray(); },
     },
     { type: 'separator' },
@@ -386,7 +408,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => { /* stay in the menu bar */ });
   app.on('web-contents-created', (_e, contents) => guardLinks(contents));
 
-  ipcMain.on('vp:restart', (e) => { if (isAppUrl(e.senderFrame?.url, null)) restart(); });
+  ipcMain.on('vp:restart', (e) => { if (isAppUrl(e.senderFrame?.url, null)) safely(restart()); });
   ipcMain.on('vp:show-log', (e) => { if (isAppUrl(e.senderFrame?.url, null)) showLog(); });
 
   let stopping = null;
@@ -395,6 +417,7 @@ if (!app.requestSingleInstanceLock()) {
     stopWatch();
     saveBounds();
     const handles = [state.handle, state.retiring].filter(Boolean);
+    if (systemQuit) return; // logout/shutdown: the server already has its SIGTERM
     if (stopDone || !handles.length) return; // attached or never started: leave it alone
     e.preventDefault();
     if (stopping) return; // stopServer runs once
@@ -411,11 +434,23 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(appMenu());
     tray = new Tray(join(HERE, 'assets', 'trayTemplate.png'));
     firstRunLoginItem();
-    const hidden = app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
+    // Logout or shutdown: holding before-quit would make macOS cancel it. Send the
+    // first SIGTERM straight away (stopServer would pgrep first, and the app may be
+    // gone by then); `vp app` is detached and shuts down gracefully on its own.
+    powerMonitor.on('shutdown', () => {
+      systemQuit = true;
+      quitting = true;
+      stopWatch();
+      for (const h of [state.handle, state.retiring].filter(Boolean)) {
+        if (h.child.exitCode !== null || h.child.signalCode !== null) continue;
+        try { process.kill(h.child.pid, 'SIGTERM'); note('logout/shutdown: sent SIGTERM'); } catch { /* gone */ }
+      }
+    });
+    const hidden = process.argv.includes('--hidden'); // the login agent passes it
     if (hidden) app.dock?.hide();
     createWindow({ show: !hidden });
     refreshTray();
     if (SMOKE) setTimeout(() => smoke(false, 'timed out after 60 s'), 60000).unref?.();
-    boot();
+    safely(boot());
   });
 }

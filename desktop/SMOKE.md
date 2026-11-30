@@ -69,7 +69,11 @@ Run once per change to `desktop/`, with the installed app
 - [ ] Uncheck Start at Login. With the app running a server it started (not
       attached), log out. The logout completes (no "Vanilla Press interrupted
       logout"). After logging back in, `pgrep -fl 'bin/vp.js app'` shows
-      nothing. Check Start at Login again afterwards.
+      nothing. Check Start at Login again afterwards. Check the log for
+      `logout/shutdown: ...` vs `stopped Vanilla Press (...)` to record which
+      event fired first.
+- [ ] Test once with "Reopen windows when logging back in" left checked at
+      logout. After login, note what you see (window or menu-bar icon only).
 
 ## Development runs (no GUI needed)
 

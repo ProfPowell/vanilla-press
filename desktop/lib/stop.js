@@ -54,6 +54,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const inFlight = new WeakMap();
 
+// True while a stopServer sequence is running for this handle.
+export const isStopping = (handle) => inFlight.has(handle);
+
 // Concurrent calls on one handle share one sequence: a second SIGTERM inside
 // the grace window would make `vp app` skip its graceful shutdown.
 export function stopServer(handle, opts = {}) {

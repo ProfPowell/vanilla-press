@@ -35,7 +35,11 @@ npm install
 npm run install-app   # builds ~/Applications/Vanilla Press.app
 ```
 
+Install from the main checkout (`~/src/vanilla-press`): `source.json` records the folder the build ran from. Quit Vanilla Press (menu-bar icon, then Quit) before re-running `npm run install-app`, then reopen it.
+
 The app remembers the folder it was built from, so changes to Vanilla Press code apply on **Restart Vanilla Press** in the menu-bar menu. Rebuild with `npm run install-app` again only after changing `desktop/` itself. `npm run package-dir` builds the app into `desktop/out` without installing it. `VP_SOURCE` overrides the remembered folder and `VP_APP_DIR` the install folder.
+
+The app reads your shell environment once, at launch. After changing Node versions (nvm etc.), quit and reopen the app; Restart alone keeps the old one.
 
 ## Media
 

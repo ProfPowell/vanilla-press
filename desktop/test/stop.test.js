@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { descendants, stopServer } from '../lib/stop.js';
+import { descendants, stopServer, isStopping } from '../lib/stop.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const stubborn = join(here, 'fixtures', 'stubborn.mjs');
@@ -109,4 +109,13 @@ test('a failing pgrep still kills the server and reports a partial sweep', async
   assert.ok(warnings.length > 0 && /pgrep/.test(warnings.join()));
   assert.ok(!alive(h.child.pid));
   process.kill(-h.grandchildPid, 'SIGKILL'); // the sweep could not see it
+});
+
+test('isStopping is true only while a stop is in flight', async () => {
+  const h = await fixture('0');
+  assert.equal(isStopping(h), false);
+  const p = stopServer(h, { graceMs: 2000, secondMs: 300 });
+  assert.equal(isStopping(h), true);
+  await p;
+  assert.equal(isStopping(h), false);
 });

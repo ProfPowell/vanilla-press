@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { readLoginShellEnv, findNode, satisfiesEngines } from './lib/shell-env.js';
 import { tailLines } from './lib/log.js';
 import { probePort, startServer, waitReady } from './lib/server.js';
-import { stopServer } from './lib/stop.js';
+import { stopServer, isStopping } from './lib/stop.js';
+import { shouldShowOnReopen } from './lib/reopen.js';
 import { isAppUrl } from './lib/links.js';
 import { loadWindowState, saveWindowState } from './lib/window-state.js';
 import { decideStart } from './lib/start-decision.js';
@@ -406,11 +407,17 @@ function refreshTray() {
 
 // ---- lifetime ------------------------------------------------------------
 
+const launchedHidden = process.argv.includes('--hidden'); // the login agent passes it
+const launchedAt = Date.now();
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', showWindow);
-  app.on('activate', showWindow);
+  const onReopen = () => {
+    if (shouldShowOnReopen({ launchedHidden, launchedAt, now: Date.now() })) showWindow();
+  };
+  app.on('second-instance', onReopen);
+  app.on('activate', onReopen);
   app.on('window-all-closed', () => { /* stay in the menu bar */ });
   app.on('web-contents-created', (_e, contents) => guardLinks(contents));
 
@@ -449,12 +456,13 @@ if (!app.requestSingleInstanceLock()) {
       stopWatch();
       for (const h of [state.handle, state.retiring].filter(Boolean)) {
         if (h.child.exitCode !== null || h.child.signalCode !== null) continue;
+        // A second signal makes `vp app` exit before it flushes backups.
+        if (isStopping(h)) { note('logout/shutdown: stop already in progress'); continue; }
         try { process.kill(h.child.pid, 'SIGTERM'); note('logout/shutdown: sent SIGTERM'); } catch { /* gone */ }
       }
     });
-    const hidden = process.argv.includes('--hidden'); // the login agent passes it
-    if (hidden) app.dock?.hide();
-    createWindow({ show: !hidden });
+    if (launchedHidden) app.dock?.hide();
+    createWindow({ show: !launchedHidden });
     refreshTray();
     if (SMOKE) setTimeout(() => smoke(false, 'timed out after 60 s'), 60000).unref?.();
     safely(boot());

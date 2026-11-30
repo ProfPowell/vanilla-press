@@ -11,7 +11,7 @@
 
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { realpathSync, statSync, existsSync } from 'node:fs';
+import { realpathSync, statSync, existsSync, readFileSync } from 'node:fs';
 import { join, dirname, extname, relative, isAbsolute, sep, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listSites, getSite, addSite, removeSite, listFolders, configDir } from './registry.js';
@@ -53,6 +53,8 @@ import { packageDir } from '../components/describe.js';
 import { setComponent, componentsState, enabledComponents, catalogComponents, layoutComponents, ComponentError } from './components.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+/** The root package.json version, read once at load. */
+const VP_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const SITE_PATH = /^\/api\/sites\/([^/]+)(?:\/|$)/;
 /** `/sites/<id>/media/<file>`: a site's uploads (its `src/media`), for the editor to display. */
 const SITE_MEDIA_PATH = /^\/sites\/([^/]+)\/media\//;
@@ -417,6 +419,9 @@ export async function startApp({
   const app = createRouter();
 
   mountServiceRoutes(app, { env, imageSearch, fetch: fetchImpl });
+
+  // Cheap identity probe for the desktop shell: no database, git or site work.
+  app.add('GET', '/api/health', (req, res) => sendJson(res, 200, { app: 'vanilla-press', version: VP_VERSION }));
 
   app.add('GET', '/api/sites', async (req, res) => {
     const sites = await Promise.all(listSites({ env }).map(async (site) => {

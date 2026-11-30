@@ -38,3 +38,45 @@ test('findNode finds node on the given PATH', async () => {
 test('findNode rejects when node is missing', async () => {
   await assert.rejects(findNode({ PATH: '/nonexistent' }), { message: "node was not found on your login shell's PATH" });
 });
+
+// --- fake login shells: real child processes -------------------------------
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+function fakeShell(body) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vp-shell-'));
+  const file = path.join(dir, 'fakesh');
+  writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  chmodSync(file, 0o755);
+  return { file, dir };
+}
+const MARKED = "printf '__VP_ENV_START__'; env -0; printf '__VP_ENV_END__'";
+
+test('readLoginShellEnv: a shell that reads stdin does not hang', async () => {
+  const { file } = fakeShell(`read x\n${MARKED}`);
+  const t0 = Date.now();
+  const env = await readLoginShellEnv({ shell: file, timeoutMs: 5000 });
+  assert.ok(env.PATH);
+  assert.ok(Date.now() - t0 < 3000);
+});
+
+test('readLoginShellEnv: non-zero exit with valid markers still resolves', async () => {
+  const { file } = fakeShell(`${MARKED}\nexit 3`);
+  const env = await readLoginShellEnv({ shell: file, timeoutMs: 5000 });
+  assert.ok(env.PATH);
+});
+
+test('readLoginShellEnv: non-zero exit without markers rejects', async () => {
+  const { file } = fakeShell('echo boom >&2\nexit 3');
+  await assert.rejects(readLoginShellEnv({ shell: file, timeoutMs: 5000 }));
+});
+
+test('readLoginShellEnv: a hung shell that ignores SIGTERM is killed', async () => {
+  const pidFile = path.join(mkdtempSync(path.join(tmpdir(), 'vp-pid-')), 'pid');
+  const { file } = fakeShell(`trap '' TERM\necho $$ > "${pidFile}"\nwhile :; do sleep 1; done`);
+  await assert.rejects(readLoginShellEnv({ shell: file, timeoutMs: 300 }), /timed out/);
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});

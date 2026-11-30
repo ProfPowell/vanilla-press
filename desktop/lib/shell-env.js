@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -18,7 +18,50 @@ export function parseEnvOutput(stdout) {
   return env;
 }
 
-export function readLoginShellEnv({ shell = process.env.SHELL || '/bin/zsh', run = execFile, timeoutMs = 10000 } = {}) {
+const MAX_BUFFER = 16 * 1024 * 1024;
+
+// Like execFile, but stdin is closed (a prompting rc file gets EOF, not a hang)
+// and stdout is handed back even when the exit code is non-zero.
+function runShell(file, args, opts, cb) {
+  const child = spawn(file, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+  const chunks = [];
+  let size = 0;
+  let overflow = false;
+  child.stdout.on('data', (d) => {
+    size += d.length;
+    if (size > MAX_BUFFER) {
+      overflow = true;
+      child.kill('SIGKILL');
+      return;
+    }
+    chunks.push(d);
+  });
+  child.stderr.resume();
+  let called = false;
+  const done = (err) => {
+    if (called) return;
+    called = true;
+    cb(err, Buffer.concat(chunks).toString('utf8'));
+  };
+  child.on('error', done);
+  child.on('close', (code, signal) => {
+    if (overflow) return done(new Error('login shell output exceeded the buffer limit'));
+    done(code === 0 ? null : new Error(`login shell exited with ${signal || `code ${code}`}`));
+  });
+  return child;
+}
+
+// SIGTERM now, SIGKILL after graceMs if the child is still alive.
+function killHard(child, graceMs = 1000) {
+  try { child.kill('SIGTERM'); } catch { return; }
+  const t = setTimeout(() => {
+    try { child.kill('SIGKILL'); } catch { /* gone */ }
+  }, graceMs);
+  t.unref?.();
+  child.once?.('close', () => clearTimeout(t));
+}
+
+export function readLoginShellEnv({ shell = process.env.SHELL || '/bin/zsh', run = runShell, timeoutMs = 10000, killGraceMs = 1000 } = {}) {
   return new Promise((resolve, reject) => {
     let done = false;
     let child;
@@ -29,17 +72,19 @@ export function readLoginShellEnv({ shell = process.env.SHELL || '/bin/zsh', run
       fn(v);
     };
     const timer = setTimeout(() => {
-      try { child?.kill?.(); } catch { /* already gone */ }
+      if (child) killHard(child, killGraceMs);
       finish(reject, new Error(`login shell timed out after ${timeoutMs} ms`));
     }, timeoutMs);
     try {
       child = run(
         shell,
         ['-ilc', "printf '__VP_ENV_START__'; env -0; printf '__VP_ENV_END__'"],
-        { maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
+        {},
         (err, stdout) => {
-          if (err) return finish(reject, err);
-          try { finish(resolve, parseEnvOutput(stdout)); } catch (e) { finish(reject, e); }
+          // Valid markers win over the exit code: a noisy rc file may exit non-zero.
+          try { return finish(resolve, parseEnvOutput(stdout)); } catch (e) {
+            finish(reject, err || e);
+          }
         },
       );
     } catch (e) {
@@ -66,11 +111,12 @@ export function findNode(env) {
   const nodePath = findOnPath(env?.PATH);
   if (!nodePath) return Promise.reject(notFound());
   return new Promise((resolve, reject) => {
-    execFile(nodePath, ['--version'], { env: { ...env }, timeout: 10000 }, (err, stdout) => {
+    const child = execFile(nodePath, ['--version'], { env: { ...env }, timeout: 10000, killSignal: 'SIGKILL' }, (err, stdout) => {
       const version = String(stdout || '').trim();
       if (err || !version.startsWith('v')) return reject(notFound());
       resolve({ path: nodePath, version });
     });
+    child.stdin?.end();
   });
 }
 

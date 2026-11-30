@@ -99,3 +99,40 @@ test('a failing second rename restores the old app and rethrows', async () => {
   assert.ok(!existsSync(target + '.old'));
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('a crashed earlier swap (only .old) is recovered even if packaging then fails', async () => {
+  const dir = tmp();
+  const target = join(dir, 'Vanilla Press.app');
+  mkdirSync(target + '.old');
+  writeFileSync(join(target + '.old', 'marker.txt'), 'm');
+  const packager = async () => { throw new Error('boom'); };
+  await assert.rejects(installApp({ outDir: join(dir, 'out'), env: { VP_APP_DIR: dir }, packager }), /boom/);
+  assert.equal(readFileSync(join(target, 'marker.txt'), 'utf8'), 'm');
+  assert.ok(!existsSync(target + '.old'));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a crashed earlier swap is recovered, then replaced by the new app', async () => {
+  const dir = tmp();
+  const target = join(dir, 'Vanilla Press.app');
+  mkdirSync(target + '.old');
+  await installApp({ outDir: join(dir, 'out'), env: { VP_APP_DIR: dir }, packager: okPackager });
+  assert.ok(existsSync(join(target, 'new.txt')));
+  assert.ok(!existsSync(target + '.old'));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('if the rollback rename also fails, the original error is thrown and .old stays', async () => {
+  const dir = tmp();
+  const target = join(dir, 'Vanilla Press.app');
+  mkdirSync(target);
+  writeFileSync(join(target, 'keep.txt'), 'old');
+  let n = 0;
+  const rename = (a, b) => { n++; if (n === 2) throw new Error('swap failed'); if (n === 3) throw new Error('restore failed'); renameSync(a, b); };
+  await assert.rejects(
+    installApp({ outDir: join(dir, 'out'), env: { VP_APP_DIR: dir }, packager: okPackager, rename }),
+    (e) => /swap failed/.test(e.message) && /restore failed/.test(e.cause?.message ?? ''),
+  );
+  assert.equal(readFileSync(join(target + '.old', 'keep.txt'), 'utf8'), 'old');
+  rmSync(dir, { recursive: true, force: true });
+});

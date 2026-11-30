@@ -50,16 +50,18 @@ async function packageApp({ outDir, packager }) {
 }
 
 export async function installApp({ outDir, env = process.env, packager, rename = renameSync } = {}) {
+  const target = appTarget(env);
+  const staging = `${target}.new`;
+  const old = `${target}.old`;
+  // An earlier run that crashed mid-swap leaves only .old: it is the working copy.
+  if (existsSync(old) && !existsSync(target)) rename(old, target);
   const tempOut = outDir ? null : mkdtempSync(join(tmpdir(), 'vp-package-'));
   try {
     const built = await packageApp({ outDir: outDir ?? tempOut, packager });
-    const target = appTarget(env);
-    const staging = `${target}.new`;
-    const old = `${target}.old`;
     mkdirSync(dirname(target), { recursive: true });
     // Leftovers from an earlier crash.
     rmSync(staging, { recursive: true, force: true });
-    rmSync(old, { recursive: true, force: true });
+    if (existsSync(target)) rmSync(old, { recursive: true, force: true });
     cpSync(built, staging, { recursive: true, verbatimSymlinks: true });
     // Only now, with a complete copy in hand, is the old app swapped out.
     const had = existsSync(target);
@@ -67,7 +69,9 @@ export async function installApp({ outDir, env = process.env, packager, rename =
     try {
       rename(staging, target);
     } catch (e) {
-      if (had) rename(old, target);
+      if (had) {
+        try { rename(old, target); } catch (restoreErr) { e.cause = restoreErr; } // .old stays; the next run recovers it
+      }
       throw e;
     }
     rmSync(old, { recursive: true, force: true });

@@ -4,7 +4,7 @@ import { app, BrowserWindow, Menu, Tray, shell, ipcMain, powerMonitor } from 'el
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { readLoginShellEnv, findNode, satisfiesEngines } from './lib/shell-env.js';
 import { tailLines } from './lib/log.js';
 import { probePort, startServer, waitReady } from './lib/server.js';
@@ -12,6 +12,7 @@ import { stopServer } from './lib/stop.js';
 import { isAppUrl } from './lib/links.js';
 import { loadWindowState, saveWindowState } from './lib/window-state.js';
 import { decideStart } from './lib/start-decision.js';
+import { resolveSourceDir } from './lib/source-dir.js';
 import * as loginAgent from './lib/login-agent.js';
 
 const HERE = import.meta.dirname;
@@ -38,20 +39,10 @@ let watchTimer = null;
 
 // mode: 'starting' | 'running' | 'attached' | 'stopped' | 'error'
 // retiring: a handle Restart is still stopping, so Quit can finish that stop too.
-const state = { mode: 'starting', url: null, handle: null, retiring: null, env: null, nodePath: null };
+const state = { sourceDir: null, mode: 'starting', url: null, handle: null, retiring: null, env: null, nodePath: null };
 
-function sourceDir() {
-  // VP_SOURCE wins; a packaged app reads the folder recorded at package time; dev uses the repo above.
-  if (process.env.VP_SOURCE) return resolve(process.env.VP_SOURCE);
-  if (app.isPackaged) {
-    try {
-      return resolve(JSON.parse(readFileSync(join(process.resourcesPath, 'source.json'), 'utf8')).sourceDir);
-    } catch (e) {
-      note(`source.json: ${e.message}`);
-    }
-  }
-  return resolve(join(HERE, '..'));
-}
+// Resolved once by prepare(); a packaged app with a bad source.json never gets one.
+function sourceDir() { return state.sourceDir; }
 
 function note(msg) {
   try {
@@ -125,6 +116,13 @@ async function prepare() {
   } catch (e) {
     note(e.message);
     await showStopped({ title: 'Vanilla Press could not start', detail: `${e.message}. Install Node, then Restart.`, log: false });
+    return false;
+  }
+  try {
+    state.sourceDir = resolveSourceDir({ env: process.env, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, devDir: HERE });
+  } catch (e) {
+    note(e.message);
+    await showStopped({ title: 'Vanilla Press could not start', detail: e.message, restart: false, log: false });
     return false;
   }
   let range;

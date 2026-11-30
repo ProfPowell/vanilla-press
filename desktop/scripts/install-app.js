@@ -19,7 +19,7 @@ export function appTarget(env = process.env) {
 }
 
 // Paths are relative to the app folder, with a leading slash.
-const IGNORED = [/^\/test(\/|$)/, /^\/out(\/|$)/, /^\/scripts(\/|$)/, /^\/node_modules(\/|$)/, /^\/SMOKE\.md$/, /^\/\.[^/]/];
+export const IGNORED = [/^\/test(\/|$)/, /^\/out(\/|$)/, /^\/scripts(\/|$)/, /^\/node_modules(\/|$)/, /^\/SMOKE\.md$/, /^\/\.[^/]/];
 
 // Packages into outDir; returns the path of the built .app.
 async function packageApp({ outDir, packager }) {
@@ -49,18 +49,28 @@ async function packageApp({ outDir, packager }) {
   }
 }
 
-export async function installApp({ outDir, env = process.env, packager } = {}) {
+export async function installApp({ outDir, env = process.env, packager, rename = renameSync } = {}) {
   const tempOut = outDir ? null : mkdtempSync(join(tmpdir(), 'vp-package-'));
   try {
     const built = await packageApp({ outDir: outDir ?? tempOut, packager });
     const target = appTarget(env);
     const staging = `${target}.new`;
+    const old = `${target}.old`;
     mkdirSync(dirname(target), { recursive: true });
+    // Leftovers from an earlier crash.
     rmSync(staging, { recursive: true, force: true });
+    rmSync(old, { recursive: true, force: true });
     cpSync(built, staging, { recursive: true, verbatimSymlinks: true });
-    // Only now, with a complete copy in hand, is the old app replaced.
-    rmSync(target, { recursive: true, force: true });
-    renameSync(staging, target);
+    // Only now, with a complete copy in hand, is the old app swapped out.
+    const had = existsSync(target);
+    if (had) rename(target, old);
+    try {
+      rename(staging, target);
+    } catch (e) {
+      if (had) rename(old, target);
+      throw e;
+    }
+    rmSync(old, { recursive: true, force: true });
     return target;
   } finally {
     if (tempOut) rmSync(tempOut, { recursive: true, force: true });

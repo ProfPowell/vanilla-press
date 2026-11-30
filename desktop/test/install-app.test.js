@@ -58,3 +58,44 @@ test('a successful packager replaces the target and gets the right options', asy
   assert.ok(!existsSync(join(target, 'old.txt')));
   rmSync(dir, { recursive: true, force: true });
 });
+
+import { IGNORED } from '../scripts/install-app.js';
+import { renameSync } from 'node:fs';
+
+test('ignore patterns drop dev-only paths and keep app files', () => {
+  const ignored = (p) => IGNORED.some((re) => re.test(p));
+  for (const p of ['/test/x.js', '/out/a/b', '/node_modules/electron/index.js', '/scripts/install-app.js', '/SMOKE.md']) assert.ok(ignored(p), p);
+  for (const p of ['/main.js', '/preload.cjs', '/lib/server.js', '/pages/stopped.html', '/assets/icon.icns', '/package.json']) assert.ok(!ignored(p), p);
+});
+
+const okPackager = async (o) => {
+  const built = join(o.out, 'Vanilla Press-darwin-' + o.arch, 'Vanilla Press.app');
+  mkdirSync(built, { recursive: true });
+  writeFileSync(join(built, 'new.txt'), 'new');
+  return [join(o.out, 'Vanilla Press-darwin-' + o.arch)];
+};
+
+test('replace leaves only the new app, and clears stale .old/.new', async () => {
+  const dir = tmp();
+  const target = join(dir, 'Vanilla Press.app');
+  for (const d of [target, target + '.old', target + '.new']) { mkdirSync(d); writeFileSync(join(d, 'old.txt'), 'x'); }
+  await installApp({ outDir: join(dir, 'out'), env: { VP_APP_DIR: dir }, packager: okPackager });
+  assert.ok(existsSync(join(target, 'new.txt')));
+  assert.ok(!existsSync(join(target, 'old.txt')));
+  assert.ok(!existsSync(target + '.old'));
+  assert.ok(!existsSync(target + '.new'));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a failing second rename restores the old app and rethrows', async () => {
+  const dir = tmp();
+  const target = join(dir, 'Vanilla Press.app');
+  mkdirSync(target);
+  writeFileSync(join(target, 'keep.txt'), 'old');
+  let n = 0;
+  const rename = (a, b) => { if (++n === 2) throw new Error('rename failed'); renameSync(a, b); };
+  await assert.rejects(installApp({ outDir: join(dir, 'out'), env: { VP_APP_DIR: dir }, packager: okPackager, rename }), /rename failed/);
+  assert.equal(readFileSync(join(target, 'keep.txt'), 'utf8'), 'old');
+  assert.ok(!existsSync(target + '.old'));
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -25,6 +25,18 @@ The list of sites is kept in `~/.config/vanilla-press/sites.json` (set `VP_CONFI
 
 `vp serve --site <path>` still starts the single-site editor server. Like the app, it now listens on `127.0.0.1` only, so it is not reachable from other machines on your network. See `CLAUDE.md` for how VP works with a Cook site and `docs/EDITOR.md` for the editor and API.
 
+## Mac app
+
+`desktop/` holds an Electron shell that runs Vanilla Press in its own window, with a menu-bar icon. It contains no Vanilla Press code: it starts `node bin/vp.js app` from this folder.
+
+```bash
+cd desktop
+npm install
+npm run install-app   # builds ~/Applications/Vanilla Press.app
+```
+
+The app remembers the folder it was built from, so changes to Vanilla Press code apply on **Restart Vanilla Press** in the menu-bar menu. Rebuild with `npm run install-app` again only after changing `desktop/` itself. `npm run package-dir` builds the app into `desktop/out` without installing it. `VP_SOURCE` overrides the remembered folder and `VP_APP_DIR` the install folder.
+
 ## Media
 
 The **Media** screen of a site lists the files in its `src/media`: filter All / Needs alt text / Unused / Missing file, filter by type, search by name or alt text. Upload with the button, or drop or paste files anywhere on the screen. Selecting a tile opens the detail panel: preview, alt text (with a "Decorative" checkbox for `alt=""`), URL, "Used in" and Delete. Images also have **Edit image**.

@@ -41,8 +41,16 @@ let watchTimer = null;
 const state = { mode: 'starting', url: null, handle: null, retiring: null, env: null, nodePath: null };
 
 function sourceDir() {
-  // Task 6 adds source.json for the packaged app; VP_SOURCE always wins.
-  return resolve(process.env.VP_SOURCE || join(HERE, '..'));
+  // VP_SOURCE wins; a packaged app reads the folder recorded at package time; dev uses the repo above.
+  if (process.env.VP_SOURCE) return resolve(process.env.VP_SOURCE);
+  if (app.isPackaged) {
+    try {
+      return resolve(JSON.parse(readFileSync(join(process.resourcesPath, 'source.json'), 'utf8')).sourceDir);
+    } catch (e) {
+      note(`source.json: ${e.message}`);
+    }
+  }
+  return resolve(join(HERE, '..'));
 }
 
 function note(msg) {

@@ -24,11 +24,12 @@ const photoFiles = (items) => [...new Set(items.flatMap((i) => (i.photos ?? []).
  *   ws: import('../workspace/workspace.js').Workspace,
  *   db: import('better-sqlite3').Database,
  *   catalogId: string,
- *   change: { itemId: string, publish: boolean } | null,
+ *   change: { itemId: string, publish: boolean } | { itemIds: string[], publish: true } | null,
  *   confirmRaisePhotoAccess?: boolean,
  *   deps: { ensureInstalled: Function, runBuild: Function, commitPaths: Function, push: Function,
  *     gitStatus: Function, readSiteUrl?: Function },
- * }} options - change: an item's Publish (`publish: true`) or Unpublish; null re-publishes
+ * }} options - change: an item's Publish (`publish: true`) or Unpublish; `itemIds` publishes
+ *   many items in one step (one write, one build check, one commit, one push); null re-publishes
  *   the collection itself (its design or level) with the items already published.
  *   Every item the file will hold (the published items after the change) is checked at
  *   the collection's current level: refused (422) with no title, with a photo that has
@@ -44,14 +45,19 @@ const photoFiles = (items) => [...new Set(items.flatMap((i) => (i.photos ?? []).
 export async function publishCatalog({ ws, db, catalogId, change = null, confirmRaisePhotoAccess = false, deps }) {
   const catalog = getCatalog(db, catalogId);
   if (!catalog) throw new PublishRejectedError(404, { error: 'Collection not found' });
-  const previous = change ? getItem(db, change.itemId) : null;
-  if (change && (!previous || previous.catalogId !== catalog.id)) throw new PublishRejectedError(404, { error: 'Item not found' });
+  const many = !!change?.itemIds;
+  const ids = change ? (many ? [...new Set(change.itemIds)] : [change.itemId]) : [];
+  const previousItems = ids.map((id) => getItem(db, id));
+  if (previousItems.some((p) => !p || p.catalogId !== catalog.id)) throw new PublishRejectedError(404, { error: 'Item not found' });
+  const changing = new Set(ids);
 
   // Every item the written file will hold (the published ones, after the change) is
   // checked, at its level under the collection's current level, and its photos committed.
-  const going = listItems(db, catalog.id).filter((i) => (change && i.id === previous.id ? change.publish : i.status === 'published'));
+  const going = listItems(db, catalog.id).filter((i) => (changing.has(i.id) ? change.publish : i.status === 'published'));
   const untitled = going.find((i) => !String(i.title ?? '').trim());
-  if (untitled) throw new PublishRejectedError(422, { error: 'Give the item a title before publishing.' });
+  if (untitled) {
+    throw new PublishRejectedError(422, { error: many ? `Give the item “${untitled.slug}” a title before publishing.` : 'Give the item a title before publishing.' });
+  }
   // A photo with no media row has no level: the site would show it as public. Fail closed.
   const mediaRow = db.prepare('SELECT url FROM media WHERE filename = ?');
   const files = photoFiles(going);
@@ -89,9 +95,10 @@ export async function publishCatalog({ ws, db, catalogId, change = null, confirm
   // 1. The status change (a first publish sets `published`), then the data file.
   const file = catalogFilePath(ws, catalog.slug);
   const fileBefore = snapshotFile(file);
-  const item = change ? updateItem(db, previous.id, { status: change.publish ? 'published' : 'draft' }) : null;
+  const updated = previousItems.map((p) => updateItem(db, p.id, { status: change.publish ? 'published' : 'draft' }));
+  const item = many ? null : updated[0] ?? null;
   const undo = () => {
-    if (previous) restoreItem(db, previous);
+    for (const p of previousItems) restoreItem(db, p);
     restoreFile(file, fileBefore);
   };
   try {
@@ -115,6 +122,7 @@ export async function publishCatalog({ ws, db, catalogId, change = null, confirm
     const photos = files.map((f) => `src/media/${f}`);
     const paths = [`content/catalogs/${catalog.slug}.json`, 'content/media.json', ...photos];
     const message = !change ? `Update collection: ${catalog.title}`
+      : many ? `Publish ${ids.length} ${ids.length === 1 ? 'item' : 'items'} in ${catalog.title}`
       : `${change.publish ? 'Publish' : 'Unpublish'} collection item: ${item.title}`;
     sha = await deps.commitPaths(ws.siteDir, paths, message);
   }
@@ -125,8 +133,8 @@ export async function publishCatalog({ ws, db, catalogId, change = null, confirm
     // A catalog in a section lives under that section's slug (its id when sections.json lacks one).
     const section = catalog.section && readSections(ws.siteDir).find((s) => s.id === catalog.section);
     const path = catalog.section
-      ? `/${section?.slug || catalog.section}/${change ? `${item.slug}/` : ''}`
-      : `/collections/${catalog.slug}/${change ? `${item.slug}/` : ''}`;
+      ? `/${section?.slug || catalog.section}/${item ? `${item.slug}/` : ''}`
+      : `/collections/${catalog.slug}/${item ? `${item.slug}/` : ''}`;
     url = siteUrl ? siteUrl.replace(/\/+$/, '') + path : null;
   }
 

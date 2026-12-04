@@ -24,6 +24,7 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
   let tags = [];
   let editor = null; // the open item editor, when there is one
   let latest = 0;
+  let publishing = false;
   const parts = {};
 
   const reportCounts = () => onCounts?.({
@@ -57,7 +58,68 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
     parts.empty.textContent = items.length ? 'No items match.' : 'No items yet. Add one with its title.';
   }
 
+  const drafts = () => items.filter((i) => i.status !== 'published');
+
+  function drawPublishAll() {
+    const n = drafts().length;
+    parts.publishAll.hidden = n === 0;
+    parts.publishAll.textContent = `Publish all drafts (${n})`;
+  }
+
+  /** Publish every draft in one commit, build check and push, after asking (and after asking about photos). */
+  async function publishAll() {
+    if (publishing) return;
+    const list = drafts();
+    if (!list.length) return;
+    const ids = list.map((i) => i.id);
+    const post = (extra) => api(`${base.replace(/\/items$/, '')}/publish-drafts`, { method: 'POST', body: { itemIds: ids, ...extra } });
+    setError('');
+    const sure = await confirm({
+      title: `Publish these ${list.length} ${list.length === 1 ? 'item' : 'items'}?`,
+      description: 'They go on the site together, in one update.',
+      items: list.map((i) => i.title || 'Untitled'),
+      ok: 'Publish', busyText: 'Publishing…',
+    });
+    if (!sure) return;
+    publishing = true;
+    parts.publishAll.disabled = true;
+    parts.publishAll.textContent = 'Publishing…';
+    parts.publishStatus.textContent = 'Publishing…';
+    try {
+      let result;
+      try {
+        result = await post({});
+      } catch (err) {
+        const warnings = err.status === 409 ? err.data?.photoWarnings : null;
+        if (!warnings?.length) throw err;
+        parts.publishStatus.textContent = '';
+        const raise = await confirm({
+          title: 'Make these photos less visible?',
+          description: 'These photos are less restricted than the item that uses them, so they would show on a site the item does not. Raising them also hides them in the posts that use them.',
+          items: warnings.map((w) => `${w.file}: ${w.access} becomes ${w.needed}, for “${w.item?.title || 'an item'}”${w.posts?.length ? `; also used in posts: ${w.posts.join(', ')}` : ''}`),
+          ok: 'Raise and publish', busyText: 'Publishing…',
+        });
+        if (!raise) return;
+        parts.publishStatus.textContent = 'Publishing…';
+        result = await post({ confirmRaisePhotoAccess: true });
+      }
+      const done = `Published ${list.length} ${list.length === 1 ? 'item' : 'items'}.`;
+      parts.publishStatus.textContent = result.status === 'saved'
+        ? 'Saved, not pushed. The site updates the next time it is pushed.'
+        : `${done}${result.url ? ` ${result.url}` : ''}`;
+      await load();
+    } catch (err) {
+      parts.publishStatus.textContent = '';
+      setError(err.message);
+    } finally {
+      publishing = false;
+      parts.publishAll.disabled = false;
+      drawPublishAll();
+    }
+  }
+
   function drawList() {
+    drawPublishAll();
     const sorted = [...items].sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
     parts.body.replaceChildren(...sorted.map(row));
     applyFilter();
@@ -142,11 +204,15 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
   parts.newButton.addEventListener('click', createItem);
   parts.filter = h('input', { type: 'search', id: 'items-filter', placeholder: 'Filter by title', 'aria-label': 'Filter items by title', autocomplete: 'off' });
   parts.filter.addEventListener('input', applyFilter);
+  parts.publishAll = h('button', { type: 'button', id: 'items-publish-drafts', hidden: true }, 'Publish all drafts (0)');
+  parts.publishAll.addEventListener('click', publishAll);
+  parts.publishStatus = h('p', { id: 'items-publish-status', class: 'status', role: 'status' });
   parts.body = h('tbody', {});
   parts.empty = h('p', { class: 'empty', hidden: true });
   parts.list = h('div', { class: 'items-list' },
     parts.error,
-    h('div', { class: 'design-add' }, parts.newTitle, parts.newButton, parts.filter),
+    h('div', { class: 'design-add' }, parts.newTitle, parts.newButton, parts.filter, parts.publishAll),
+    parts.publishStatus,
     h('table', { class: 'design-fields items-table' },
       h('thead', {}, h('tr', {}, ...['Photo', 'Title', 'Status', 'Who can see it', 'Updated'].map((t) => h('th', { scope: 'col' }, t)))),
       parts.body),

@@ -528,4 +528,63 @@ describe('Collection section setting', () => {
     change($('design-section'), 'art');
     assert.equal(text($('design-section-move')), '');
   });
+
+  describe('Publish all drafts', () => {
+    const mk = (id, title, status = 'draft') => ({ id, catalogId: 'cat_1', slug: id, title, status, access: 'public', published: null, categories: {}, fields: {}, links: [], tags: [], photos: [], updated: '2026-02-01T00:00:00Z' });
+    const openItems = async (list) => {
+      responders['GET /catalogs/cat_1/items'] = () => Response.json({ items: list, tags: [] });
+      await openDesign('?site=my%20site&section=collections&catalog=cat_1&tab=items');
+    };
+
+    it('is hidden with no drafts, and counts them in its label', async () => {
+      await openItems([mk('a', 'Alpha', 'published')]);
+      assert.equal($('items-publish-drafts').hidden, true);
+      await openItems([mk('a', 'Alpha'), mk('b', 'Beta'), mk('c', 'Gamma', 'published')]);
+      assert.equal($('items-publish-drafts').hidden, false);
+      assert.equal(text($('items-publish-drafts')), 'Publish all drafts (2)');
+    });
+
+    it('confirms with the draft titles, then calls the route and refreshes', async () => {
+      let list = [mk('a', 'Alpha'), mk('b', 'Beta')];
+      await openItems(list);
+      responders['GET /catalogs/cat_1/items'] = () => Response.json({ items: list, tags: [] });
+      responders['POST /catalogs/cat_1/publish-drafts'] = () => {
+        list = list.map((i) => ({ ...i, status: 'published' }));
+        return Response.json({ status: 'pushed', sha: 'abc', url: 'https://x.test/collections/retro/' });
+      };
+      click($('items-publish-drafts'));
+      await settle();
+      assert.equal($('collections-confirm-dialog').open, true);
+      assert.match(text($('collections-confirm-title')), /Publish these 2 items\?/);
+      assert.deepEqual([...$('collections-confirm-list').querySelectorAll('li')].map(text), ['Alpha', 'Beta']);
+      assert.equal(calls.filter((c) => c.path.endsWith('/publish-drafts')).length, 0);
+      $('collections-confirm-form').onsubmit(new win.Event('submit'));
+      await settle();
+      const posts = calls.filter((c) => c.path === '/catalogs/cat_1/publish-drafts');
+      assert.equal(posts.length, 1);
+      assert.deepEqual(posts[0].body.itemIds, ['a', 'b']);
+      assert.match(text($('items-publish-status')), /Published 2 items/);
+      assert.equal($('items-publish-drafts').hidden, true);
+      assert.match(text($('collection-summary')), /2 published/);
+    });
+
+    it('confirms raising photo access, then retries with confirmRaisePhotoAccess; shows refusals', async () => {
+      await openItems([mk('a', 'Alpha')]);
+      let n = 0;
+      responders['POST /catalogs/cat_1/publish-drafts'] = () => (++n === 1
+        ? Response.json({ error: 'less restricted', photoWarnings: [{ item: { id: 'a', title: 'Alpha' }, file: 'a.jpg', access: 'public', needed: 'friends', posts: [] }] }, { status: 409 })
+        : Response.json({ error: 'Build failed' }, { status: 422 }));
+      click($('items-publish-drafts'));
+      await settle();
+      $('collections-confirm-form').onsubmit(new win.Event('submit'));
+      await settle();
+      assert.match(text($('collections-confirm-list')), /a\.jpg/);
+      $('collections-confirm-form').onsubmit(new win.Event('submit'));
+      await settle();
+      const posts = calls.filter((c) => c.path === '/catalogs/cat_1/publish-drafts');
+      assert.equal(posts.length, 2);
+      assert.equal(posts[1].body.confirmRaisePhotoAccess, true);
+      assert.match(text($('items-error')), /Build failed/);
+    });
+  });
 });

@@ -19,7 +19,7 @@ import { TEMPLATES, designFromTemplate } from '../catalogs/templates.js';
 import { AGENCIES } from '../catalogs/grading.js';
 import { removeCatalogFile } from '../sync/catalog-files.js';
 import { publishCatalog } from './catalog-publish.js';
-import { publishErrorResponse } from './publish.js';
+import { publishErrorResponse, PublishRejectedError } from './publish.js';
 import {
   CatalogHasPublishedError, listCatalogs, getCatalog, createCatalog, updateCatalog, deleteCatalog,
   listItems, getItem, createItem, updateItem, deleteItem, usedTags, everPublished,
@@ -343,6 +343,16 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     }
   };
   router.add('POST', `${prefix}/catalogs/:id/publish`, publishRoute(() => null));
+  // Publish many drafts (default: every draft of the collection) in one commit, build check and push.
+  router.add('POST', `${prefix}/catalogs/:id/publish-drafts`, publishRoute((req) => {
+    const catalog = getCatalog(db, req.params.id);
+    if (!catalog) throw new PublishRejectedError(404, { error: 'Collection not found' });
+    const given = body(req).itemIds;
+    if (given !== undefined && (!Array.isArray(given) || given.some((x) => typeof x !== 'string'))) throw new PublishRejectedError(400, { error: 'itemIds must be a list of item ids' });
+    const itemIds = given ?? listItems(db, catalog.id).filter((i) => i.status !== 'published').map((i) => i.id);
+    if (!itemIds.length) throw new PublishRejectedError(409, { error: 'No drafts to publish.' });
+    return { itemIds, publish: true };
+  }));
   router.add('POST', `${prefix}/catalogs/:id/items/:itemId/publish`, publishRoute((req) => ({ itemId: req.params.itemId, publish: true })));
   router.add('POST', `${prefix}/catalogs/:id/items/:itemId/unpublish`, publishRoute((req) => ({ itemId: req.params.itemId, publish: false })));
 }

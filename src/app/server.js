@@ -83,7 +83,7 @@ const STATIC_MOUNTS = [
 ];
 
 /** Actions with their own queue (they take the write lock inside the backup queue). */
-const CATALOG_ACTION_PATH = /^\/catalogs\/[^/]+(\/items\/[^/]+)?\/(publish|unpublish)$/;
+const CATALOG_ACTION_PATH = /^\/catalogs\/[^/]+(\/items\/[^/]+)?\/(publish|unpublish|publish-drafts)$/;
 const ACTION_PATH = /\/documents\/[^/]+\/(publish|update|unpublish)$/;
 
 /**

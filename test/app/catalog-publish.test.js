@@ -273,6 +273,83 @@ describe('publishCatalog', () => {
   });
 });
 
+describe('publishCatalog with itemIds (publish many)', () => {
+  const counting = () => {
+    const calls = { commitPaths: [], push: 0 };
+    return {
+      calls,
+      deps: {
+        ...deps(),
+        commitPaths: async (...a) => { calls.commitPaths.push(a); return realGit.commitPaths(...a); },
+        push: async (...a) => { calls.push++; return realGit.push(...a); },
+      },
+    };
+  };
+
+  test('publishes all listed items with one commit and one push', async () => {
+    const { ws, catalog } = setup();
+    const a = createItem(db, catalog.id, { title: 'Alpha', photos: [{ file: 'a.jpg', main: true }] });
+    const b = createItem(db, catalog.id, { title: 'Beta' });
+    const c = createItem(db, catalog.id, { title: 'Gamma' });
+    const c$ = counting();
+    const res = await publishCatalog({ ws, db, catalogId: catalog.id, change: { itemIds: [a.id, b.id], publish: true }, deps: c$.deps });
+    assert.equal(c$.calls.commitPaths.length, 1);
+    assert.equal(c$.calls.push, 1);
+    assert.equal(res.status, 'pushed');
+    assert.equal(lastRemote(), 'Publish 2 items in Retro games');
+    assert.equal(res.url, 'https://example.com/collections/retro-games/');
+    assert.equal(getItem(db, a.id).status, 'published');
+    assert.equal(getItem(db, b.id).status, 'published');
+    assert.equal(getItem(db, c.id).status, 'draft');
+    assert.deepEqual(readData().items.map((i) => i.title).sort(), ['Alpha', 'Beta']);
+  });
+
+  test('restores every status and the file when the build check fails', async () => {
+    const { ws, catalog } = setup();
+    const first = createItem(db, catalog.id, { title: 'First' });
+    await publishCatalog({ ws, db, catalogId: catalog.id, change: { itemId: first.id, publish: true }, deps: deps() });
+    const fileBefore = readFileSync(join(fx.site, FILE), 'utf8');
+    const a = createItem(db, catalog.id, { title: 'Alpha' });
+    const b = createItem(db, catalog.id, { title: 'Beta' });
+    const [aBefore, bBefore] = [getItem(db, a.id), getItem(db, b.id)];
+    write(fx.site, 'build.js', BUILD_FAIL);
+    const c$ = counting();
+    await assert.rejects(
+      publishCatalog({ ws, db, catalogId: catalog.id, change: { itemIds: [a.id, b.id], publish: true }, deps: c$.deps }),
+      (err) => err instanceof BuildError,
+    );
+    assert.deepEqual(getItem(db, a.id), aBefore);
+    assert.deepEqual(getItem(db, b.id), bBefore);
+    assert.equal(readFileSync(join(fx.site, FILE), 'utf8'), fileBefore);
+    assert.equal(c$.calls.commitPaths.length, 0);
+    assert.equal(c$.calls.push, 0);
+  });
+
+  test('rejects (404) an item from another catalog, publishing nothing', async () => {
+    const { ws, catalog } = setup();
+    const other = createCatalog(db, { title: 'Coins', template: 'retro-games', design: designFromTemplate('retro-games') });
+    const mine = createItem(db, catalog.id, { title: 'Mine' });
+    const theirs = createItem(db, other.id, { title: 'Theirs' });
+    await assert.rejects(
+      publishCatalog({ ws, db, catalogId: catalog.id, change: { itemIds: [mine.id, theirs.id], publish: true }, deps: deps() }),
+      (err) => err instanceof PublishRejectedError && err.status === 404,
+    );
+    assert.equal(getItem(db, mine.id).status, 'draft');
+  });
+
+  test('names the untitled item (422)', async () => {
+    const { ws, catalog } = setup();
+    const ok = createItem(db, catalog.id, { title: 'Fine' });
+    const bad = createItem(db, catalog.id, { title: 'Mystery piece' });
+    db.prepare("UPDATE catalog_items SET title = '  ' WHERE id = ?").run(bad.id);
+    await assert.rejects(
+      publishCatalog({ ws, db, catalogId: catalog.id, change: { itemIds: [ok.id, bad.id], publish: true }, deps: deps() }),
+      (err) => err instanceof PublishRejectedError && err.status === 422 && /mystery-piece/.test(err.body.error),
+    );
+    assert.equal(getItem(db, ok.id).status, 'draft');
+  });
+});
+
 describe('collection publish routes', () => {
   let app, siteId;
 
@@ -336,5 +413,33 @@ describe('collection publish routes', () => {
 
     assert.equal((await api(`/catalogs/${cat.id}`, { method: 'DELETE' })).status, 204);
     assert.equal(existsSync(join(fx.site, FILE)), false);
+  });
+
+  test('publish-drafts: default is every draft, one commit; 409 when none; unknown item 404', async () => {
+    fx = makeGitSite();
+    const clock = fakeClock();
+    app = await startApp({
+      port: 0, env: { VP_CONFIG_DIR: join(fx.root, 'vp-config') },
+      previews: { start() {}, stop: async () => {}, stopAll: async () => {} },
+      backup: { now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer },
+    });
+    const added = await fetch(`${app.url}/api/sites`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: fx.site }),
+    });
+    siteId = (await added.json()).id;
+    const cat = (await api('/catalogs', { method: 'POST', body: { title: 'Art', template: 'retro-games' } })).data;
+    const none = await api(`/catalogs/${cat.id}/publish-drafts`, { method: 'POST', body: {} });
+    assert.equal(none.status, 409);
+    assert.equal(none.data.error, 'No drafts to publish.');
+    for (const title of ['One', 'Two', 'Three']) await api(`/catalogs/${cat.id}/items`, { method: 'POST', body: { title } });
+    const before = git(fx.remote, 'rev-list', '--count', 'main');
+    assert.equal((await api(`/catalogs/${cat.id}/publish-drafts`, { method: 'POST', body: { itemIds: ['item_nope'] } })).status, 404);
+    const res = await api(`/catalogs/${cat.id}/publish-drafts`, { method: 'POST', body: {} });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.data.status, 'pushed');
+    assert.equal(lastRemote(), 'Publish 3 items in Art');
+    assert.equal(Number(git(fx.remote, 'rev-list', '--count', 'main')), Number(before) + 1);
+    assert.equal(JSON.parse(readFileSync(join(fx.site, 'content/catalogs/art.json'), 'utf8')).items.length, 3);
+    assert.equal((await api(`/catalogs/${cat.id}/publish-drafts`, { method: 'POST', body: {} })).status, 409);
   });
 });

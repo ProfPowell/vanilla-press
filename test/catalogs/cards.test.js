@@ -25,8 +25,8 @@ test('reports draft, higher-level and missing cards, in document order', () => {
   const db = mk();
   const blocks = [card('pedernal'), card('draft-one'), card('secret'), card('gone')];
   assert.deepEqual(itemCardWarnings(db, blocks, 'public'), [
-    { catalog: 'art', item: 'draft-one', reason: 'draft' },
-    { catalog: 'art', item: 'secret', reason: 'higher-level' },
+    { catalog: 'art', item: 'draft-one', reason: 'draft', title: 'Draft one' },
+    { catalog: 'art', item: 'secret', reason: 'higher-level', title: 'Secret' },
     { catalog: 'art', item: 'gone', reason: 'missing' },
   ]);
 });
@@ -48,7 +48,7 @@ test('a catalog level above the post counts: the higher of catalog and item acce
   const cat = createCatalog(db, { title: 'Friends', template: 'art', design, access: 'friends' });
   createItem(db, cat.id, { title: 'Shared', status: 'published', access: 'public' });
   const blocks = [card('shared', 'friends')];
-  assert.deepEqual(itemCardWarnings(db, blocks, 'public'), [{ catalog: 'friends', item: 'shared', reason: 'higher-level' }]);
+  assert.deepEqual(itemCardWarnings(db, blocks, 'public'), [{ catalog: 'friends', item: 'shared', reason: 'higher-level', title: 'Shared' }]);
   assert.deepEqual(itemCardWarnings(db, blocks, 'friends'), []);
 });
 
@@ -64,6 +64,14 @@ test('the level of the section the catalog lives in counts', () => {
   const art = createCatalog(db, { title: 'Sky', template: 'art', design, section: 'art' });
   createItem(db, art.id, { title: 'Cloud', status: 'published', access: 'public' });
   const blocks = [card('penny', 'coins'), card('cloud', 'sky')];
-  assert.deepEqual(itemCardWarnings(db, blocks, 'public', dir), [{ catalog: 'coins', item: 'penny', reason: 'higher-level' }]);
+  assert.deepEqual(itemCardWarnings(db, blocks, 'public', dir), [{ catalog: 'coins', item: 'penny', reason: 'higher-level', title: 'Penny' }]);
   assert.deepEqual(itemCardWarnings(db, blocks, 'private', dir), []);
+});
+
+test('a half-filled card (catalog chosen, no item) is reported as missing with an empty item', () => {
+  const db = mk();
+  const half = (attrs) => ({ type: 'component', tag: 'item-card', attrs });
+  assert.deepEqual(itemCardWarnings(db, [half({ catalog: 'art' })], 'public'), [{ catalog: 'art', item: '', reason: 'missing' }]);
+  assert.deepEqual(itemCardWarnings(db, [half({ catalog: 'art', item: '' }), half({ catalog: 'art' })], 'public'), [{ catalog: 'art', item: '', reason: 'missing' }]);
+  assert.deepEqual(itemCardWarnings(db, [half({})], 'public'), [], 'nothing chosen at all: no warning');
 });

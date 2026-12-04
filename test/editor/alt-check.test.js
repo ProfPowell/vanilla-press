@@ -115,6 +115,14 @@ describe('cardWarningText', () => {
       'gone (art): not found, its card will not show',
     ]);
   });
+  it('says Updated for an update', () => {
+    assert.equal(cardWarningText([{ catalog: 'a', item: 'x', reason: 'missing' }], 'update').message, 'Updated, but an item card will not show.');
+    assert.equal(cardWarningText([{ catalog: 'a', item: 'x', reason: 'missing' }, { catalog: 'a', item: 'y', reason: 'missing' }], 'update').message, 'Updated, but 2 item cards will not show.');
+  });
+  it('words a card with no item chosen', () => {
+    const t = cardWarningText([{ catalog: 'art', item: '', reason: 'missing' }]);
+    assert.deepEqual(t.items, ['art: a card with no item chosen \u2014 it will not show']);
+  });
   it('is singular for one card', () => {
     assert.equal(cardWarningText([{ catalog: 'a', item: 'x', reason: 'missing' }]).message, 'Published, but an item card will not show.');
   });

@@ -45,6 +45,7 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
   let dirty = false;
   let busy = false;
   const parts = {};
+  let sectionList = []; // the site's sections, for the address note
   // The address locks once anything was ever published (an unpublished item's old links count),
   // as on the server; something published now is the same answer if the list is behind.
   const hasPublished = () => (current.publishedCount ?? 0) > 0;
@@ -95,7 +96,8 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
     drawLock();
     const access = levelSelect(draft.access, (v) => { draft.access = v; markDirty(); }, { id: 'design-access', 'aria-describedby': 'design-access-note' });
     const sectionSelect = h('select', { id: 'design-section' }, h('option', { value: '' }, 'Collections (default)'));
-    sectionSelect.addEventListener('change', () => { draft.section = sectionSelect.value || null; markDirty(); });
+    sectionSelect.addEventListener('change', () => { draft.section = sectionSelect.value || null; markDirty(); drawLock(); });
+    parts.sectionMove = h('p', { id: 'design-section-move', class: 'detail-hint' });
     parts.section = sectionSelect;
     drawSections([]);
     loadSections();
@@ -106,16 +108,18 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
       labelled('design-access', 'Who can see this collection', access,
         h('p', { id: 'design-access-note', class: 'detail-hint' }, 'Friends and Private collections are left out of the public site. An item is never more public than its collection.')),
       labelled('design-section', 'Shown in section', sectionSelect,
-        h('p', { class: 'detail-hint' }, 'Put this collection’s pages under one of the site’s sections instead of /collections/.')));
+        h('div', {}, h('p', { class: 'detail-hint' }, 'Put this collection’s pages under one of the site’s sections instead of /collections/.'), parts.sectionMove)));
   }
 
   /** The section choices: the default, then each posts section (the saved one stays even if the site no longer lists it). */
   function drawSections(sections) {
+    sectionList = sections;
     const posts = sections.filter((s) => s.kind === 'posts');
     if (draft.section && !posts.some((s) => s.id === draft.section)) posts.push({ id: draft.section, label: draft.section });
     const options = [['', 'Collections (default)'], ...posts.map((s) => [s.id, s.label || s.id])];
     parts.section.replaceChildren(...options.map(([v, l]) => h('option', { value: v }, l)));
     for (const o of parts.section.options) o.toggleAttribute('selected', o.value === (draft.section || ''));
+    drawLock();
   }
   async function loadSections() {
     try {
@@ -128,9 +132,14 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
   function drawLock() {
     if (locked() && draft.slug !== current.slug) { draft.slug = current.slug; parts.slug.value = current.slug; }
     parts.slug.toggleAttribute('disabled', locked());
+    // In a section the pages sit under the section's slug (its id when it has none); otherwise under /collections/.
+    const where = draft.section ? `/${sectionList.find((s) => s.id === draft.section)?.slug || draft.section}/` : null;
     parts.slugNote.textContent = locked()
       ? 'The address can’t change once an item in the collection has been published, so existing links keep working.'
-      : 'The collection’s address on the site: /collections/<address>/';
+      : where ? `Where its pages are on the site: ${where} (each item at ${where}<item>/)` : 'The collection’s address on the site: /collections/<address>/';
+    // A move of published pages: said plainly, not locked.
+    if (parts.sectionMove) parts.sectionMove.textContent = hasPublished() && (draft.section ?? null) !== (current.section ?? null)
+      ? 'Changing this moves every published item’s page to a new address.' : '';
   }
 
   // --- Fields ---
@@ -377,6 +386,7 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
       }
       current = { ...current, ...saved, publishedCount: saved.publishedCount ?? current.publishedCount, everPublished: saved.everPublished ?? current.everPublished };
       dirty = false;
+      drawLock();
       setStatus('Design saved.');
       onSaved?.(current);
     } catch (err) {

@@ -455,7 +455,7 @@ async function runAction(action) {
     document.querySelector('doc-browser')?.refresh();
     // Item cards that will show nothing: the post is out; tell the owner without blocking.
     if (action !== 'unpublish' && result.cardWarnings?.length) {
-      const note = cardWarningText(result.cardWarnings);
+      const note = cardWarningText(result.cardWarnings, action);
       showReport(note.message, { files: note.items });
     }
 

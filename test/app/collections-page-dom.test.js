@@ -493,4 +493,39 @@ describe('Collection section setting', () => {
     await settle();
     assert.equal(calls.find((c) => c.method === 'PUT').body.section, null);
   });
+
+  it('the address note shows the real address for the chosen section and follows the select', async () => {
+    responders['GET /sections'] = () => Response.json({ sections: [
+      { id: 'art', label: 'Art', kind: 'posts', slug: 'artwork' }, { id: 'blog', label: 'Blog', kind: 'posts' },
+    ] });
+    await openDesign();
+    assert.match(text($('design-slug-note')), /\/collections\/<address>\//);
+    change($('design-section'), 'art');
+    assert.match(text($('design-slug-note')), /\/artwork\//);
+    assert.doesNotMatch(text($('design-slug-note')), /\/collections\//);
+    change($('design-section'), 'blog');
+    assert.match(text($('design-slug-note')), /\/blog\//, 'a section without a slug uses its id');
+    change($('design-section'), '');
+    assert.match(text($('design-slug-note')), /\/collections\/<address>\//);
+  });
+
+  it('a catalog with published items shows a plain note when its section changes; none without them', async () => {
+    const MOVE = 'Changing this moves every published item\u2019s page to a new address.';
+    catalogs = [catalog({ section: 'art', publishedCount: 2 })];
+    responders['GET /sections'] = () => Response.json({ sections: [{ id: 'art', label: 'Art', kind: 'posts' }, { id: 'blog', label: 'Blog', kind: 'posts' }] });
+    await openDesign();
+    assert.equal(text($('design-section-move')), '', 'no note until the section changes');
+    change($('design-section'), 'blog');
+    assert.equal(text($('design-section-move')), MOVE);
+    assert.equal($('design-section').disabled, false, 'no lock');
+    change($('design-section'), 'art');
+    assert.equal(text($('design-section-move')), '', 'back to the saved section: no note');
+  });
+
+  it('no move note for a catalog with nothing published', async () => {
+    responders['GET /sections'] = () => Response.json({ sections: [{ id: 'art', label: 'Art', kind: 'posts' }] });
+    await openDesign();
+    change($('design-section'), 'art');
+    assert.equal(text($('design-section-move')), '');
+  });
 });

@@ -87,6 +87,19 @@ describe('catalog routes', () => {
     assert.equal((await api('/catalogs/cat_missing', { method: 'PUT', body: { title: 'x' } })).status, 404);
   });
 
+  it('PUT /catalogs/:id takes a section id: 400 unless lowercase letters, numbers and hyphens; null clears it', async () => {
+    const cat = await makeCatalog({ title: 'Sectioned', template: 'blank' });
+    assert.equal(cat.section, null);
+    assert.equal((await api(`/catalogs/${cat.id}`, { method: 'PUT', body: { section: 'Art!' } })).status, 400);
+    assert.equal((await api(`/catalogs/${cat.id}`, { method: 'PUT', body: { section: 7 } })).status, 400);
+    const ok = await api(`/catalogs/${cat.id}`, { method: 'PUT', body: { section: 'art' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await api(`/catalogs/${cat.id}`)).data.section, 'art');
+    assert.equal((await api(`/catalogs/${cat.id}`, { method: 'PUT', body: { section: null } })).data.section, null);
+    assert.equal((await api('/catalogs', { method: 'POST', body: { title: 'Bad', template: 'blank', section: 'No Way' } })).status, 400);
+    assert.equal((await api('/catalogs', { method: 'POST', body: { title: 'Good art', template: 'art', section: 'art' } })).data.section, 'art');
+  });
+
   it('choices: add, rename, remove; in use is 409 with count', async () => {
     const cat = await makeCatalog({ title: 'Choices', template: 'retro-games' });
     const listId = cat.design.lists[0].id;

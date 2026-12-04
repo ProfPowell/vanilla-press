@@ -68,6 +68,18 @@ describe('publishCatalog', () => {
     assert.match(git(fx.site, 'status', '--porcelain'), /content\/unrelated\.json/);
   });
 
+  test('a catalog in a section reports its page under the section (its slug from sections.json, else the id)', async () => {
+    const { ws, catalog } = setup();
+    updateCatalog(db, catalog.id, { section: 'art' });
+    const item = createItem(db, catalog.id, { title: 'Blue Hour' });
+    let res = await publishCatalog({ ws, db, catalogId: catalog.id, change: { itemId: item.id, publish: true }, deps: deps() });
+    assert.equal(res.url, 'https://example.com/art/blue-hour/');
+    write(fx.site, 'config/sections.json', JSON.stringify([{ id: 'art', label: 'Art', slug: 'gallery', kind: 'posts' }]));
+    res = await publishCatalog({ ws, db, catalogId: catalog.id, change: null, deps: deps() });
+    assert.equal(res.url, 'https://example.com/gallery/');
+    assert.equal(readData().catalog.section, 'art');
+  });
+
   test('publishCatalog warns with the posts that share a photo', async () => {
     const { ws, catalog } = setup();
     saveDocument(db, {

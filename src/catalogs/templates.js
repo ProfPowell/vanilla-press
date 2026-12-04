@@ -151,6 +151,16 @@ const BUILDERS = {
       .map((g) => choice(g)))],
     grading: { level: 'public', agencies: ['raw'] },
   }),
+  art: () => {
+    const artist = field('Artist', 'text');
+    const year = field('Year', 'text');
+    return {
+      fields: [artist, year, field('Medium', 'text'), field('Size', 'text')],
+      lists: [],
+      grading: null,
+      sort: ['added', 'title', artist.id, year.id],
+    };
+  },
   blank: () => ({ fields: [], lists: [], grading: null }),
 };
 
@@ -162,6 +172,7 @@ const META = [
   { id: 'trading-cards', label: 'Trading cards', description: 'Game or sport and set; card number, rarity, finish and edition; PSA, BGS, CGC and SGC grades.' },
   { id: 'comics', label: 'Comics', description: 'Publisher and series; issue, cover date, variant and key issues; CGC and CBCS grades.' },
   { id: 'books', label: 'Books', description: 'Genre; author, ISBN, edition, printing, binding and signed; condition words.' },
+  { id: 'art', label: 'Art', description: 'Artist, year, medium and size; your own words about each piece.' },
   { id: 'blank', label: 'Blank', description: 'Start from nothing and design your own fields and categories.' },
 ];
 
@@ -174,7 +185,7 @@ const META = [
 export function designFromTemplate(id) {
   const build = BUILDERS[id];
   if (!build) throw new Error(`Unknown template: ${id}`);
-  return { ...build(), sort: ['title', 'added'] };
+  return { sort: ['title', 'added'], ...build() };
 }
 
 /** @type {Array<{id: string, label: string, description: string, design: Object}>} */

@@ -12,6 +12,7 @@ import { getCatalog, listItems, getItem, updateItem, restoreItem } from '../stor
 import { catalogFilePath, writeCatalogFile, photoAccessWarnings } from '../sync/catalog-files.js';
 import { writeMediaJson } from '../sync/site-files.js';
 import { isMissing } from '../sync/media-library.js';
+import { readSections } from '../sync/section-access.js';
 import { higherAccess } from '../access/levels.js';
 import { snapshotFile, restoreFile } from './site-theme.js';
 import { BuildError, PublishRejectedError, buildCheck, readSiteUrl } from './publish.js';
@@ -121,7 +122,11 @@ export async function publishCatalog({ ws, db, catalogId, change = null, confirm
   let url = null;
   if (!change || change.publish) {
     const siteUrl = await (deps.readSiteUrl || readSiteUrl)(ws.siteDir);
-    const path = `/collections/${catalog.slug}/${change ? `${item.slug}/` : ''}`;
+    // A catalog in a section lives under that section's slug (its id when sections.json lacks one).
+    const section = catalog.section && readSections(ws.siteDir).find((s) => s.id === catalog.section);
+    const path = catalog.section
+      ? `/${section?.slug || catalog.section}/${change ? `${item.slug}/` : ''}`
+      : `/collections/${catalog.slug}/${change ? `${item.slug}/` : ''}`;
     url = siteUrl ? siteUrl.replace(/\/+$/, '') + path : null;
   }
 

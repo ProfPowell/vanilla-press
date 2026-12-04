@@ -26,6 +26,7 @@ function rowToCatalog(row) {
     description: row.description,
     access: row.access,
     template: row.template,
+    section: row.section ?? null,
     design: JSON.parse(row.design),
     created: row.created,
     updated: row.updated,
@@ -86,13 +87,13 @@ function isSlugCollision(e) {
   return e?.code === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE constraint/.test(e?.message ?? '');
 }
 
-export function createCatalog(db, { title, template = null, design, access = 'public', description = '' }) {
+export function createCatalog(db, { title, template = null, design, access = 'public', description = '', section = null }) {
   const taken = new Set(db.prepare('SELECT slug FROM catalogs').all().map((r) => r.slug));
   const slug = uniqueSlug(slugify(title), taken);
   const id = newId('cat');
   const t = now();
-  db.prepare(`INSERT INTO catalogs (id, slug, title, description, access, template, design, created, updated)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, slug, title, description, access, template, JSON.stringify(design), t, t);
+  db.prepare(`INSERT INTO catalogs (id, slug, title, description, access, template, section, design, created, updated)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, slug, title, description, access, template, section, JSON.stringify(design), t, t);
   return getCatalog(db, id);
 }
 
@@ -107,8 +108,8 @@ export function updateCatalog(db, id, patch) {
   }
   const next = { ...cur, ...patch, id, created: cur.created, updated: now() };
   try {
-    db.prepare(`UPDATE catalogs SET slug = ?, title = ?, description = ?, access = ?, template = ?, design = ?, updated = ?
-      WHERE id = ?`).run(next.slug, next.title, next.description, next.access, next.template, JSON.stringify(next.design), next.updated, id);
+    db.prepare(`UPDATE catalogs SET slug = ?, title = ?, description = ?, access = ?, template = ?, section = ?, design = ?, updated = ?
+      WHERE id = ?`).run(next.slug, next.title, next.description, next.access, next.template, next.section ?? null, JSON.stringify(next.design), next.updated, id);
   } catch (e) {
     if (isSlugCollision(e)) throw new Error(`The slug "${next.slug}" is already in use`);
     throw e;

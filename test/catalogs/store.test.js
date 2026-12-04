@@ -121,3 +121,24 @@ test('slug stays locked after an item is unpublished', () => {
   assert.throws(() => updateCatalog(db, cat.id, { slug: 'other' }), /slug/i);
   deleteItem(db, it.id);
 });
+
+test('a catalog carries an optional section; null clears it', () => {
+  const db = new Database(':memory:');
+  migrate(db);
+  const art = createCatalog(db, { title: 'Art', template: 'art', design, section: 'art' });
+  assert.equal(getCatalog(db, art.id).section, 'art');
+  const plain = createCatalog(db, { title: 'Plain', template: 'blank', design });
+  assert.equal(plain.section, null);
+  assert.equal(updateCatalog(db, art.id, { section: null }).section, null);
+  assert.equal(updateCatalog(db, plain.id, { section: 'art' }).section, 'art');
+});
+
+test('migrate adds the section column to an older catalogs table', () => {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE catalogs (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '', access TEXT NOT NULL DEFAULT 'public', template TEXT, design TEXT NOT NULL,
+    created TEXT NOT NULL, updated TEXT NOT NULL)`);
+  db.prepare(`INSERT INTO catalogs (id, slug, title, design, created, updated) VALUES ('cat_old', 'old', 'Old', '{}', 'x', 'x')`).run();
+  migrate(db);
+  assert.equal(getCatalog(db, 'cat_old').section, null);
+});

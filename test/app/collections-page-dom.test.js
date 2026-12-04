@@ -465,3 +465,32 @@ describe('Collections section: hidden and unsaved edits', () => {
     assert.equal($('collections-list-view').hidden, false);
   });
 });
+
+describe('Collection section setting', () => {
+  it('offers Collections (default) and each posts section; choosing Art saves section "art"', async () => {
+    responders['GET /sections'] = () => Response.json({ sections: [
+      { id: 'blog', label: 'Blog', kind: 'posts' }, { id: 'art', label: 'Art', kind: 'posts' }, { id: 'docs', label: 'Docs', kind: 'pages' },
+    ] });
+    await openDesign();
+    const select = $('design-section');
+    assert.deepEqual([...select.options].map((o) => [o.value, text(o)]), [['', 'Collections (default)'], ['blog', 'Blog'], ['art', 'Art']]);
+    assert.equal(select.value, '');
+    responders['PUT /catalogs/cat_1'] = (body) => Response.json(catalog({ design: body.design, section: body.section }));
+    change(select, 'art');
+    click($('design-save'));
+    await settle();
+    assert.equal(calls.find((c) => c.method === 'PUT').body.section, 'art');
+  });
+
+  it('shows the saved section and saves null when set back to the default', async () => {
+    catalogs = [catalog({ section: 'art' })];
+    responders['GET /sections'] = () => Response.json({ sections: [{ id: 'art', label: 'Art', kind: 'posts' }] });
+    await openDesign();
+    assert.equal($('design-section').value, 'art');
+    responders['PUT /catalogs/cat_1'] = (body) => Response.json(catalog({ design: body.design }));
+    change($('design-section'), '');
+    click($('design-save'));
+    await settle();
+    assert.equal(calls.find((c) => c.method === 'PUT').body.section, null);
+  });
+});

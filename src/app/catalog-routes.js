@@ -135,6 +135,12 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
       throw new HttpError(400, 'The address may use only lowercase letters, numbers and single hyphens (like "retro-games").');
     }
   };
+  /** A section id (a lowercase id as in config/sections.json), or null for none. */
+  const checkSection = (section) => {
+    if (section !== undefined && section !== null && !(typeof section === 'string' && /^[a-z0-9-]+$/.test(section))) {
+      throw new HttpError(400, 'The section must be an id of lowercase letters, numbers and hyphens, or null.');
+    }
+  };
   /** A collection as the API returns it: with whether its address is locked (anything ever published). */
   const withLock = (c) => c && { ...c, everPublished: everPublished(db, c.id) };
   const saveDesign = (catalog, design) => updateCatalog(db, catalog.id, { design });
@@ -155,9 +161,10 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
   }));
 
   router.add('POST', `${prefix}/catalogs`, write((req, res) => {
-    const { title, template, access, description } = body(req);
+    const { title, template, access, description, section } = body(req);
     if (typeof title !== 'string' || !title.trim()) throw new HttpError(400, 'A title is required');
     checkAccess(access);
+    checkSection(section);
     let design;
     try {
       design = designFromTemplate(template);
@@ -167,6 +174,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     const catalog = createCatalog(db, {
       title: title.trim(), template, design, ...(access !== undefined && { access }),
       ...(typeof description === 'string' && { description }),
+      ...(typeof section === 'string' && { section }),
     });
     sendJson(res, 201, catalog);
   }));
@@ -177,10 +185,11 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
 
   router.add('PUT', `${prefix}/catalogs/:id`, write((req, res) => {
     need(req.params.id);
-    const patch = pick(body(req), ['title', 'description', 'access', 'slug', 'design']);
+    const patch = pick(body(req), ['title', 'description', 'access', 'slug', 'design', 'section']);
     if (patch.title !== undefined && (typeof patch.title !== 'string' || !patch.title.trim())) throw new HttpError(400, 'A title is required');
     checkSlug(patch.slug);
     checkAccess(patch.access);
+    checkSection(patch.section);
     if (patch.design !== undefined) {
       const errors = validateDesign(patch.design);
       if (errors.length) throw new HttpError(400, 'The design is not valid', { errors });

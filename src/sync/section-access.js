@@ -12,7 +12,7 @@ import { higherAccess } from '../access/levels.js';
 /**
  * The sections a site defines.
  * @param {string|null} siteDir
- * @returns {Array<{ id: string, label: string, access: string|null }>}
+ * @returns {Array<{ id: string, label: string, access: string|null, kind?: string, slug?: string }>}
  */
 export function readSections(siteDir) {
   if (!siteDir) return [];
@@ -26,6 +26,8 @@ export function readSections(siteDir) {
     .map((s) => ({
       id: s.id,
       label: typeof s.label === 'string' && s.label ? s.label : s.id,
+      ...(typeof s.kind === 'string' && s.kind && { kind: s.kind }),
+      ...(typeof s.slug === 'string' && s.slug && { slug: s.slug }),
       // Absent or null: no level. Present but empty or not text: private (fail closed).
       access: s.access == null ? null : typeof s.access === 'string' && s.access ? s.access : 'private',
     }));

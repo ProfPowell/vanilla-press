@@ -39,7 +39,7 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
   const base = `/api/sites/${encodeURIComponent(siteId)}/catalogs/${encodeURIComponent(catalog.id)}`;
   let current = catalog; // the last saved collection
   const draft = {
-    title: catalog.title, description: catalog.description || '', slug: catalog.slug, access: catalog.access,
+    title: catalog.title, description: catalog.description || '', slug: catalog.slug, access: catalog.access, section: catalog.section ?? null,
     design: clone(catalog.design),
   };
   let dirty = false;
@@ -94,12 +94,34 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
     parts.slugNote = h('p', { id: 'design-slug-note', class: 'detail-hint' });
     drawLock();
     const access = levelSelect(draft.access, (v) => { draft.access = v; markDirty(); }, { id: 'design-access', 'aria-describedby': 'design-access-note' });
+    const sectionSelect = h('select', { id: 'design-section' }, h('option', { value: '' }, 'Collections (default)'));
+    sectionSelect.addEventListener('change', () => { draft.section = sectionSelect.value || null; markDirty(); });
+    parts.section = sectionSelect;
+    drawSections([]);
+    loadSections();
     return h('div', { class: 'design-basics' },
       labelled('design-title', 'Title', title),
       labelled('design-description', 'Description', description),
       labelled('design-slug', 'Address', slug, parts.slugNote),
       labelled('design-access', 'Who can see this collection', access,
-        h('p', { id: 'design-access-note', class: 'detail-hint' }, 'Friends and Private collections are left out of the public site. An item is never more public than its collection.')));
+        h('p', { id: 'design-access-note', class: 'detail-hint' }, 'Friends and Private collections are left out of the public site. An item is never more public than its collection.')),
+      labelled('design-section', 'Shown in section', sectionSelect,
+        h('p', { class: 'detail-hint' }, 'Put this collection’s pages under one of the site’s sections instead of /collections/.')));
+  }
+
+  /** The section choices: the default, then each posts section (the saved one stays even if the site no longer lists it). */
+  function drawSections(sections) {
+    const posts = sections.filter((s) => s.kind === 'posts');
+    if (draft.section && !posts.some((s) => s.id === draft.section)) posts.push({ id: draft.section, label: draft.section });
+    const options = [['', 'Collections (default)'], ...posts.map((s) => [s.id, s.label || s.id])];
+    parts.section.replaceChildren(...options.map(([v, l]) => h('option', { value: v }, l)));
+    for (const o of parts.section.options) o.toggleAttribute('selected', o.value === (draft.section || ''));
+  }
+  async function loadSections() {
+    try {
+      const { sections } = await api(`/api/sites/${encodeURIComponent(siteId)}/sections`);
+      drawSections(Array.isArray(sections) ? sections : []);
+    } catch { /* the default alone */ }
   }
 
   /** The address field and its note, locked or not. A locked address shows the saved one. */
@@ -298,7 +320,7 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
   }
 
   async function save(extra = {}) {
-    const body = { title: draft.title, description: draft.description, access: draft.access, design: clone(draft.design), ...extra };
+    const body = { title: draft.title, description: draft.description, access: draft.access, section: draft.section, design: clone(draft.design), ...extra };
     if (!locked() && draft.slug !== current.slug) body.slug = draft.slug;
     return api(base, { method: 'PUT', body });
   }

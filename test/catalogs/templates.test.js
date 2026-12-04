@@ -4,7 +4,7 @@ import { TEMPLATES, designFromTemplate } from '../../src/catalogs/templates.js';
 import { AGENCIES, compareGrades } from '../../src/catalogs/grading.js';
 import { validateDesign } from '../../src/catalogs/model.js';
 
-const IDS = ['us-coins', 'retro-games', 'retro-hardware', 'trading-cards', 'comics', 'books', 'blank'];
+const IDS = ['us-coins', 'retro-games', 'retro-hardware', 'trading-cards', 'comics', 'books', 'art', 'blank'];
 const byLabel = (arr, label) => arr.find((x) => x.label === label);
 
 test('templates list the expected ids', () => {
@@ -30,7 +30,7 @@ test('us-coins denomination list nests series and varieties', () => {
 
 test('non-blank templates share five private fields', () => {
   const want = [['Price paid', 'money', false], ['Date acquired', 'date'], ['Where/how acquired', 'text'], ['Private notes', 'text'], ['Estimated value', 'money', true]];
-  for (const id of IDS.filter((i) => i !== 'blank')) {
+  for (const id of IDS.filter((i) => i !== 'blank' && i !== 'art')) {
     const d = designFromTemplate(id);
     for (const [label, type, total] of want) {
       const f = byLabel(d.fields, label);
@@ -124,4 +124,14 @@ test('trading cards nest game -> set -> subset', () => {
   const l = designFromTemplate('trading-cards').lists[0];
   const deep = (cs, n = 1) => cs.some((c) => (n >= 3 ? true : deep(c.children, n + 1)));
   assert.ok(deep(l.choices));
+});
+
+test('art template: artist, year, medium, size; no grading or lists; sorts by added, title, artist, year', () => {
+  const d = designFromTemplate('art');
+  assert.deepEqual(d.fields.map((f) => [f.label, f.type, f.level]),
+    [['Artist', 'text', 'public'], ['Year', 'text', 'public'], ['Medium', 'text', 'public'], ['Size', 'text', 'public']]);
+  assert.deepEqual(d.sort, ['added', 'title', d.fields[0].id, d.fields[1].id]);
+  assert.equal(d.grading, null);
+  assert.deepEqual(d.lists, []);
+  assert.equal(TEMPLATES.find((x) => x.id === 'art').label, 'Art');
 });

@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS catalogs (
   description TEXT NOT NULL DEFAULT '',
   access      TEXT NOT NULL DEFAULT 'public', -- 'public' | 'friends' | 'private'
   template    TEXT,
+  section     TEXT, -- a site section id, or NULL for /collections/
   design      TEXT NOT NULL, -- JSON: fields, lists, grading, sort
   created     TEXT NOT NULL,
   updated     TEXT NOT NULL

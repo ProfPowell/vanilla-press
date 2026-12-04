@@ -25,6 +25,7 @@ import {
 import { componentTags } from './components.js';
 import { mediaRefs } from '../media/usage.js';
 import { mediaAccessWarnings } from '../access/media-warnings.js';
+import { itemCardWarnings } from '../catalogs/cards.js';
 import { isMissing } from '../sync/media-library.js';
 import { sectionAccess, documentAccess } from '../sync/section-access.js';
 
@@ -192,6 +193,7 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  *   restricted, access (publish/update of a friends or private post only; its own level or its
  *   section's): the page is not on the public URL, so there is no live check;
  *   rebased: the push rebased onto commits from elsewhere (the caller re-syncs the store);
+ *   cardWarnings (only when any; publish/update): [{ catalog, item, reason: 'missing'|'draft'|'higher-level' }], non-blocking;
  *   themeFromElsewhere (only when true): another computer changed the theme files, GitHub's were kept;
  *   expectedText: the page this build made (publish/update), for the live check
  * @throws {BuildError|PublishRejectedError|Error} git errors propagate (GitConflictError, ...)
@@ -337,7 +339,10 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
   // A friends or private page is not on the public URL: the live check cannot see it.
   const access = publish ? documentAccess(ws.siteDir, saved.meta) : 'public';
   const restricted = access !== 'public' ? { restricted: true, access } : {};
-  const done = (pushStatus, rebased = false) => ({ status: pushStatus, url, sha, rebased, kind, expectedText, ...restricted });
+  // Item cards that will show nothing (item gone, a draft, or above the post's level): the post still goes out.
+  const cards = publish ? itemCardWarnings(db, saved, access) : [];
+  const cardWarnings = cards.length ? { cardWarnings: cards } : {};
+  const done = (pushStatus, rebased = false) => ({ status: pushStatus, url, sha, rebased, kind, expectedText, ...restricted, ...cardWarnings });
 
   // 4. Push (pushes every local commit, including earlier unpushed ones).
   if (!status.isRepo || !status.hasRemote || !status.hasUpstream) return done('saved');

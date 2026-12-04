@@ -348,6 +348,7 @@ export async function startApp({
         sendJson(res, 200, {
           status: result.status, url: result.url,
           ...(result.restricted ? { restricted: true, access: result.access } : {}),
+          ...(result.cardWarnings ? { cardWarnings: result.cardWarnings } : {}),
           ...(result.themeFromElsewhere ? { theme: 'The theme was changed on another computer: the version on GitHub was kept.' } : {}),
         });
       } catch (err) {

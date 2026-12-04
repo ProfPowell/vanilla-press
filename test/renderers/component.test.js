@@ -10,6 +10,10 @@ describe('html renderer: component', () => {
     assert.equal(block({ type: 'component', tag: 'pdf-viewer', attrs: { src: '/media/a.pdf', toolbar: true, hidden: false, page: 2 } }),
       '<pdf-viewer page="2" src="/media/a.pdf" toolbar></pdf-viewer>');
   });
+  it('renders an item-card empty with sorted attrs, whatever children it holds', () => {
+    assert.equal(block({ type: 'component', tag: 'item-card', attrs: { item: 'pedernal', catalog: 'art' }, children: [{ type: 'paragraph', children: [{ type: 'text', value: 'x' }] }] }),
+      '<item-card catalog="art" item="pedernal"></item-card>');
+  });
   it('escapes attribute values', () => {
     assert.equal(block({ type: 'component', tag: 'browser-window', attrs: { title: `a"b<c&d\ne` } }),
       '<browser-window title="a&quot;b&lt;c&amp;d\ne"></browser-window>');

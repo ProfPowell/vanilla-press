@@ -61,14 +61,18 @@ function labelFor(name) {
  * @param {ComponentDescriptor} descriptor
  * An `accounts` attribute (a comma list of Social account keys) gets the
  * `accounts` control: an "All accounts" checkbox plus one per account.
- * @returns {Array<{ name: string, label: string, control: 'text'|'number'|'checkbox'|'select'|'accounts',
+ * @returns {Array<{ name: string, label: string, control: 'text'|'number'|'checkbox'|'select'|'accounts'|'catalog-item',
  *   options?: string[], advanced: boolean, description?: string, inputmode?: 'url' }>}
  */
 export function formFields(descriptor) {
   const advanced = new Set(descriptor.advanced || []);
-  return (descriptor.attributes || []).map(attr => {
+  const attributes = descriptor.attributes || [];
+  // A `catalog-item` control sets `catalog` and `item` together: it shows once, for the first.
+  const firstPicker = attributes.find(a => a.type === 'catalog-item');
+  return attributes.filter(a => a.type !== 'catalog-item' || a === firstPicker).map(attr => {
     let control = 'text';
-    if (attr.type === 'accounts') control = 'accounts';
+    if (attr.type === 'catalog-item') control = 'catalog-item';
+    else if (attr.type === 'accounts') control = 'accounts';
     else if (attr.type === 'boolean') control = 'checkbox';
     else if (attr.type === 'number') control = 'number';
     else if (Array.isArray(attr.enum) && attr.enum.length) control = 'select';

@@ -530,6 +530,15 @@ describe('restricted posts (access levels)', () => {
     );
   });
 
+  test('an item card whose item is gone does not block publishing: the result carries a warning', async () => {
+    const ws = setup({ remote: true });
+    const cur = getDocument(db, ID);
+    saveDocument(db, { ...cur, blocks: [...cur.blocks, { type: 'component', tag: 'item-card', attrs: { catalog: 'art', item: 'gone' } }] });
+    const res = await setPublished({ site: {}, ws, db, docId: ID, publish: true, deps: deps() });
+    assert.equal(res.kind, 'publish');
+    assert.deepEqual(res.cardWarnings, [{ catalog: 'art', item: 'gone', reason: 'missing' }]);
+  });
+
   test('a section whose level is not recognised makes the post private: private media is not warned', async () => {
     const ws = setupLevels([{ id: 'odd', access: 'family' }]);
     mkdirSync(ws.mediaDir, { recursive: true });

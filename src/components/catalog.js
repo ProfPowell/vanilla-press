@@ -292,6 +292,17 @@ export const CATALOG = [
         ],
       },
       {
+        // The editor saves it empty; the site build fills it from the item's catalog. One
+        // `catalog-item` control (a catalog, then an item) sets both attributes.
+        tag: 'item-card', label: 'Item card', icon: 'share', group: 'Embeds',
+        description: 'A card for a collection item or art piece, linking to its page.',
+        kind: 'none', defaults: {}, advanced: [],
+        attributes: [
+          { name: 'catalog', type: 'catalog-item', description: 'The collection and the item the card shows.' },
+          { name: 'item', type: 'catalog-item' },
+        ],
+      },
+      {
         tag: 'qr-code', label: 'QR code', icon: 'qr', group: 'Embeds',
         description: 'A QR code for a link or text.',
         kind: 'none', defaults: { value: '' }, advanced: ['size', 'color', 'background', 'error-correction'],

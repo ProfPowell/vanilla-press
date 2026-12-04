@@ -41,6 +41,15 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** Select `value` in a <select> by marking its option (no `select.value` setter needed). */
+function selectValue(select, value) {
+  const options = [...select.querySelectorAll('option')];
+  for (const o of options) o.selected = false;
+  const match = options.find((o) => o.value === value);
+  if (match) match.selected = true;
+  else if (options[0]) options[0].selected = true;
+}
+
 /** The control's value as the form sees an attr value. */
 function formValue(field, value) {
   if (field.control === 'checkbox') return value === true || value === '' || value === 'true';
@@ -58,6 +67,7 @@ export class ComponentSettings extends HTMLElement {
     this._apply = null;
     this._node = null;
     this._accounts = null;
+    this._picker = null;
 
     this.addEventListener('input', (e) => this.onEdit(e));
     this.addEventListener('change', (e) => this.onEdit(e));
@@ -91,6 +101,7 @@ export class ComponentSettings extends HTMLElement {
     this._key = null;
     this._node = null;
     this._accounts = null;
+    this._picker = null;
     this.replaceChildren();
     this.announce(false);
   }
@@ -106,9 +117,11 @@ export class ComponentSettings extends HTMLElement {
     const desc = descriptor || { tag, attributes: [], defaults: {}, advanced: [] };
     this._fields = settingsFields(desc);
     this._accounts = null;
+    this._picker = null;
 
     const control = (field) => {
       if (field.control === 'accounts') return this.accountsControl(field);
+      if (field.control === 'catalog-item') return this.catalogItemControl(field);
       const id = `cs-${field.name}`;
       const hintId = field.description ? `${id}-hint` : null;
       let input;
@@ -195,6 +208,67 @@ export class ComponentSettings extends HTMLElement {
       hintId ? el('small', { id: hintId, class: 'hint' }, field.description) : null);
   }
 
+  /**
+   * The `catalog-item` picker (`<item-card>`): a catalog select, then that catalog's items.
+   * It sets the `catalog` and `item` attributes together (slugs); picking another catalog clears the item.
+   */
+  catalogItemControl(field) {
+    const id = `cs-${field.name}`;
+    const catalog = el('select', { id, 'data-catalog': '' }, el('option', { value: '' }, '(choose a collection)'));
+    const item = el('select', { id: `${id}-item`, 'data-item': '' }, el('option', { value: '' }, '(choose an item)'));
+    const state = { field, catalog, item, catalogs: [], itemsOf: null, itemsFor: null };
+    this._picker = state;
+    api.listCatalogs().then(
+      (res) => {
+        if (this._picker !== state) return;
+        state.catalogs = res?.catalogs || [];
+        this.syncPicker(this._node?.attrs.attrs || {});
+      },
+      () => { if (this._picker === state) catalog.replaceChildren(el('option', { value: '' }, "Collections couldn't be loaded")); },
+    );
+    return el('fieldset', { class: 'field field-catalog-item', 'data-catalog-item': field.name },
+      el('legend', {}, 'Item'),
+      el('label', { for: id }, 'Collection'), catalog,
+      el('label', { for: item.id }, 'Item'), item,
+      field.description ? el('small', { class: 'hint' }, field.description) : null);
+  }
+
+  /** The picker's selects from the node's `catalog` and `item` attributes (loading the catalog's items when it changes). */
+  syncPicker(attrs) {
+    const state = this._picker;
+    if (!state) return;
+    const slug = typeof attrs.catalog === 'string' ? attrs.catalog : '';
+    const known = state.catalogs.some((c) => c.slug === slug);
+    const options = [el('option', { value: '' }, '(choose a collection)'), ...state.catalogs.map((c) => el('option', { value: c.slug }, c.title || c.slug))];
+    // A card whose collection is gone keeps its value visible rather than silently blank
+    if (slug && !known && state.catalogs.length) options.push(el('option', { value: slug }, `${slug} (not found)`));
+    state.catalog.replaceChildren(...options);
+    selectValue(state.catalog, slug);
+    const cat = state.catalogs.find((c) => c.slug === slug);
+    if (!cat) { state.itemsFor = null; this.fillItems(state, [], attrs); return; }
+    if (state.itemsFor === cat.id && state.itemsOf) { this.fillItems(state, state.itemsOf, attrs); return; }
+    state.itemsFor = cat.id;
+    state.itemsOf = null;
+    this.fillItems(state, [], attrs);
+    api.listCatalogItems(cat.id).then(
+      (res) => {
+        if (this._picker !== state || state.itemsFor !== cat.id) return;
+        state.itemsOf = res?.items || [];
+        this.fillItems(state, state.itemsOf, this._node?.attrs.attrs || {});
+      },
+      () => { if (this._picker === state && state.itemsFor === cat.id) state.item.replaceChildren(el('option', { value: '' }, "Items couldn't be loaded")); },
+    );
+  }
+
+  fillItems(state, items, attrs) {
+    const slug = typeof attrs.item === 'string' ? attrs.item : '';
+    const options = [el('option', { value: '' }, '(choose an item)'),
+      ...items.map((i) => el('option', { value: i.slug }, i.status === 'published' ? i.title : `${i.title} (draft)`))];
+    if (slug && !items.some((i) => i.slug === slug) && items.length) options.push(el('option', { value: slug }, `${slug} (not found)`));
+    state.item.replaceChildren(...options);
+    selectValue(state.item, slug);
+  }
+
   /** The accounts fieldset from the node's value: All when empty (each visible account shown ticked, locked). */
   syncAccounts(attrs) {
     const state = this._accounts;
@@ -247,6 +321,7 @@ export class ComponentSettings extends HTMLElement {
       else if (input.value !== value) input.value = value;
     }
     this.syncAccounts(attrs);
+    this.syncPicker(attrs);
     const textarea = this.querySelector('[data-value]');
     if (textarea && textarea !== document.activeElement) {
       const value = node.attrs.value ?? '';
@@ -263,6 +338,16 @@ export class ComponentSettings extends HTMLElement {
 
     if (target.matches('[data-value]')) {
       this._apply({ value: target.value });
+      return;
+    }
+    if (this._picker && target.matches('[data-catalog], [data-item]')) {
+      const next = { ...(this._node.attrs.attrs || {}) };
+      const { catalog, item } = this._picker;
+      if (target === catalog) {
+        delete next.item;
+        if (catalog.value) next.catalog = catalog.value; else delete next.catalog;
+      } else if (item.value) next.item = item.value; else delete next.item;
+      this._apply({ attrs: next });
       return;
     }
     const isAccounts = this._accounts && target.matches('[data-accounts-all], [data-account-key]');

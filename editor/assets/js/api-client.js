@@ -243,6 +243,16 @@ export const api = {
     return request('/social/links', { query });
   },
 
+  /** The site's catalogs (GET /catalogs): { catalogs: [{ id, slug, title, ... }] }. */
+  listCatalogs() {
+    return request('/catalogs');
+  },
+
+  /** One catalog's items (GET /catalogs/:id/items): { items: [{ slug, title, status, ... }] }. */
+  listCatalogItems(catalogId) {
+    return request(`/catalogs/${encodeURIComponent(catalogId)}/items`);
+  },
+
   /** The site's Social data (GET /social): { accounts, cookReady, ... }; each account has `service`, `handle`, `hidden`. */
   social() {
     return request('/social');

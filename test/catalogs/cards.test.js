@@ -35,7 +35,16 @@ test('finds nested cards; a private post does not warn about a private item', ()
   assert.deepEqual(itemCardWarnings(db, blocks, 'private'), []);
 });
 
-test('an unknown catalog is missing; a catalog level above the post counts', () => {
+test('an unknown catalog is missing', () => {
   const db = mk();
   assert.deepEqual(itemCardWarnings(db, [card('x', 'nope')], 'public'), [{ catalog: 'nope', item: 'x', reason: 'missing' }]);
+});
+
+test('a catalog level above the post counts: the higher of catalog and item access', () => {
+  const db = mk();
+  const cat = createCatalog(db, { title: 'Friends', template: 'art', design, access: 'friends' });
+  createItem(db, cat.id, { title: 'Shared', status: 'published', access: 'public' });
+  const blocks = [card('shared', 'friends')];
+  assert.deepEqual(itemCardWarnings(db, blocks, 'public'), [{ catalog: 'friends', item: 'shared', reason: 'higher-level' }]);
+  assert.deepEqual(itemCardWarnings(db, blocks, 'friends'), []);
 });

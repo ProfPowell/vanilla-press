@@ -38,7 +38,7 @@ import { postUrlPath } from '../../../src/sync/paths.js';
 import { getCurrentMeta, getCurrentDocId } from './meta-state.js';
 import { saveDocument, loadDocument, deleteDoc, exportDocument, getEditorDoc } from './editor.js';
 import { toBlockAst, toRegionsAst } from './ast.js';
-import { altWarnings, altWarningText, accessWarningText } from './alt-check.js';
+import { altWarnings, altWarningText, accessWarningText, cardWarningText } from './alt-check.js';
 import { paneTheme, applyPaneTheme, siteThemes } from './pane-theme.js';
 
 const SETTINGS_KEY = 'vp.settingsHidden';
@@ -453,6 +453,11 @@ async function runAction(action) {
     // The server changed status (and published date): load it back
     await loadDocument(docId);
     document.querySelector('doc-browser')?.refresh();
+    // Item cards that will show nothing: the post is out; tell the owner without blocking.
+    if (action !== 'unpublish' && result.cardWarnings?.length) {
+      const note = cardWarningText(result.cardWarnings);
+      showReport(note.message, { files: note.items });
+    }
 
     if (result.status === 'saved') return show(els.actionState, 'Saved (not connected to GitHub)');
     if (action === 'unpublish') return show(els.actionState, 'Unpublished', 'done');

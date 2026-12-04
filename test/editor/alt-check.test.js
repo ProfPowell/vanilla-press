@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { altWarnings, altWarningText, accessWarningText } from '../../editor/assets/js/alt-check.js';
+import { altWarnings, altWarningText, accessWarningText, cardWarningText } from '../../editor/assets/js/alt-check.js';
 
 const fig = (src, alt) => ({ type: 'figure', attrs: alt === undefined ? { src } : { src, alt } });
 const lib = (filename, alt) => ({ id: `m-${filename}`, filename, src: `/media/${filename}`, kind: 'image', alt });
@@ -98,5 +98,24 @@ describe('accessWarningText', () => {
     const t = accessWarningText(w.slice(0, 1), 'update');
     assert.equal(t.heading, 'A file is more restricted than this post');
     assert.equal(t.confirm, 'Update anyway');
+  });
+});
+
+describe('cardWarningText', () => {
+  it('says why each card will not show, by item title when known', () => {
+    const t = cardWarningText([
+      { catalog: 'art', item: 'pedernal', title: 'Pedernal', reason: 'draft' },
+      { catalog: 'art', item: 'secret', reason: 'higher-level' },
+      { catalog: 'art', item: 'gone', reason: 'missing' },
+    ]);
+    assert.equal(t.message, 'Published, but 3 item cards will not show.');
+    assert.deepEqual(t.items, [
+      'Pedernal (art): a draft, its card will not show',
+      'secret (art): more private than this post, its card will not show',
+      'gone (art): not found, its card will not show',
+    ]);
+  });
+  it('is singular for one card', () => {
+    assert.equal(cardWarningText([{ catalog: 'a', item: 'x', reason: 'missing' }]).message, 'Published, but an item card will not show.');
   });
 });

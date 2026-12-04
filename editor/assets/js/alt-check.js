@@ -76,3 +76,22 @@ export function accessWarningText(warnings, action) {
     tone: 'primary',
   };
 }
+
+/**
+ * The non-blocking notice for item cards that will show nothing (the server's `cardWarnings`
+ * after a publish or update): the post is live, but these cards are left empty.
+ * @param {Array<{ catalog: string, item: string, title?: string, reason: 'missing'|'draft'|'higher-level' }>} warnings
+ * @returns {{ message: string, items: string[] }}
+ */
+export function cardWarningText(warnings) {
+  const n = warnings.length;
+  const why = {
+    draft: 'a draft',
+    'higher-level': 'more private than this post',
+    missing: 'not found',
+  };
+  return {
+    message: n === 1 ? 'Published, but an item card will not show.' : `Published, but ${n} item cards will not show.`,
+    items: warnings.map((w) => `${w.title || w.item} (${w.catalog}): ${why[w.reason] || w.reason}, its card will not show`),
+  };
+}

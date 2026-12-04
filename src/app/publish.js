@@ -340,7 +340,7 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
   const access = publish ? documentAccess(ws.siteDir, saved.meta) : 'public';
   const restricted = access !== 'public' ? { restricted: true, access } : {};
   // Item cards that will show nothing (item gone, a draft, or above the post's level): the post still goes out.
-  const cards = publish ? itemCardWarnings(db, saved, access) : [];
+  const cards = publish ? itemCardWarnings(db, saved, access, ws.siteDir) : [];
   const cardWarnings = cards.length ? { cardWarnings: cards } : {};
   const done = (pushStatus, rebased = false) => ({ status: pushStatus, url, sha, rebased, kind, expectedText, ...restricted, ...cardWarnings });
 

@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { migrate } from '../../src/store/migrate.js';
 import { createCatalog, createItem } from '../../src/store/catalogs.js';
@@ -47,4 +50,20 @@ test('a catalog level above the post counts: the higher of catalog and item acce
   const blocks = [card('shared', 'friends')];
   assert.deepEqual(itemCardWarnings(db, blocks, 'public'), [{ catalog: 'friends', item: 'shared', reason: 'higher-level' }]);
   assert.deepEqual(itemCardWarnings(db, blocks, 'friends'), []);
+});
+
+test('the level of the section the catalog lives in counts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-cards-'));
+  mkdirSync(join(dir, 'config'));
+  writeFileSync(join(dir, 'config/sections.json'), JSON.stringify([{ id: 'collections', access: 'private' }, { id: 'art' }]));
+  const db = mk();
+  // An unsectioned catalog lives in Collections, which is private here.
+  const coins = createCatalog(db, { title: 'Coins', template: null, design });
+  createItem(db, coins.id, { title: 'Penny', status: 'published', access: 'public' });
+  // A sectioned catalog in a public section does not warn.
+  const art = createCatalog(db, { title: 'Sky', template: 'art', design, section: 'art' });
+  createItem(db, art.id, { title: 'Cloud', status: 'published', access: 'public' });
+  const blocks = [card('penny', 'coins'), card('cloud', 'sky')];
+  assert.deepEqual(itemCardWarnings(db, blocks, 'public', dir), [{ catalog: 'coins', item: 'penny', reason: 'higher-level' }]);
+  assert.deepEqual(itemCardWarnings(db, blocks, 'private', dir), []);
 });

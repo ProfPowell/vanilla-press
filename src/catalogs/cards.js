@@ -2,7 +2,8 @@
 
 import { getCatalogBySlug, listItems } from '../store/catalogs.js';
 import { effectiveLevel } from './model.js';
-import { accessRank } from '../access/levels.js';
+import { accessRank, higherAccess } from '../access/levels.js';
+import { sectionAccess } from '../sync/section-access.js';
 import { allBlockLists } from '../schema/blocks.js';
 
 /** The `{ catalog, item }` of every item card in a document's blocks (nested ones too), in order. */
@@ -26,9 +27,10 @@ export function itemCardRefs(doc) {
  * @param {import('better-sqlite3').Database} db
  * @param {Object[]|{ blocks?: Object[], regions?: Object }} blocks - the blocks (or the document)
  * @param {string} postLevel
+ * @param {string|null} [siteDir] - to read the level of the section a catalog lives in (its own, or Collections)
  * @returns {Array<{ catalog: string, item: string, reason: 'missing'|'draft'|'higher-level' }>}
  */
-export function itemCardWarnings(db, blocks, postLevel) {
+export function itemCardWarnings(db, blocks, postLevel, siteDir = null) {
   const out = [];
   const seen = new Set();
   const catalogs = new Map();
@@ -45,7 +47,7 @@ export function itemCardWarnings(db, blocks, postLevel) {
     let reason = null;
     if (!found) reason = 'missing';
     else if (found.status !== 'published') reason = 'draft';
-    else if (accessRank(effectiveLevel(entry.cat, found)) > accessRank(postLevel)) reason = 'higher-level';
+    else if (accessRank(higherAccess(effectiveLevel(entry.cat, found), sectionAccess(siteDir, entry.cat.section || 'collections'))) > accessRank(postLevel)) reason = 'higher-level';
     if (reason) out.push({ catalog, item, reason });
   }
   return out;

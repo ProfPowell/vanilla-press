@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Phone - Vanilla Press</title>
+<link rel="icon" href="/brand/favicon.ico" sizes="any"/>
+<link rel="icon" href="/brand/favicon.svg" type="image/svg+xml"/>
+<link rel="apple-touch-icon" href="/brand/png/apple-touch-icon.png"/>
+<link rel="manifest" href="/brand/site.webmanifest"/>
+<meta name="theme-color" content="#23314F"/>
+<link rel="stylesheet" href="/assets/vb/vanilla-breeze.css"/>
+<link rel="stylesheet" href="/brand/tokens.css"/>
+<link rel="stylesheet" href="/app/assets/brand-ui.css"/>
+<link rel="stylesheet" href="/app/assets/app.css"/>
+<script type="module" src="/assets/vb/vanilla-breeze.js"></script>
+<script type="module" src="/app/assets/js/phone-page.js"></script>
+</head>
+<body>
+<header class="topbar on-ink">
+  <p class="wordmark"><img src="/brand/svg/seal-vanilla-medium.svg" alt="" width="28" height="28"/>Vanilla Press</p>
+  <nav aria-label="App" class="topbar-nav">
+    <a href="/">Sites</a>
+    <a href="/app/services.html">Services</a>
+    <a href="/app/phone.html" aria-current="page">Phone</a>
+  </nav>
+</header>
+<main class="app-page phone-page">
+  <a href="/" class="rail-back back"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18 9 12l6-6"></path></svg>All sites</a>
+  <header class="page-head">
+    <div>
+      <h1>Phone</h1>
+      <p class="lede">Add collection items from your phone at home: take photos, fill in what you like, and save. Items arrive here as drafts; publish them from the Mac.</p>
+    </div>
+  </header>
+  <p id="error" class="error" role="alert" hidden></p>
+  <p id="status" class="services-status" role="status"></p>
+
+  <section class="panel" aria-labelledby="switch-title">
+    <h2 id="switch-title">Phone capture</h2>
+    <label class="design-check"><input type="checkbox" id="phone-enabled"/> Let paired phones on this Wi-Fi add items</label>
+    <p class="muted">When this is on, devices on your home network can open the capture page, and only phones you pair here can use it. Nothing else in Vanilla Press is reachable from them. The first time, the Mac may ask whether to accept incoming connections: choose Allow.</p>
+    <p id="phone-problem" class="error" hidden></p>
+    <div id="phone-where" hidden>
+      <p>On your phone, open:</p>
+      <ul id="phone-addresses"></ul>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="pair-title" id="pair-panel" hidden>
+    <h2 id="pair-title">Pair a phone</h2>
+    <p class="muted">Make a code, then scan it with the phone’s camera. The code works once, for ten minutes.</p>
+    <button type="button" id="pair-btn" class="primary">Make a pairing code</button>
+    <div id="pair-code" class="phone-pair" hidden></div>
+  </section>
+
+  <section class="panel" aria-labelledby="devices-title">
+    <h2 id="devices-title">Paired phones</h2>
+    <ul id="devices" class="phone-devices"><li class="muted">Loading…</li></ul>
+  </section>
+</main>
+</body>
+</html>

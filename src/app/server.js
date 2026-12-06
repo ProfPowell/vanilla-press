@@ -35,6 +35,7 @@ import { findSiteVb } from '../themes/site-vb.js';
 import { HOST, listen } from '../server/listen.js';
 import { startProgramServer } from '../programs/program-server.js';
 import { createLiveMedia } from './live-media.js';
+import { createPhoneStore, createPairing, startPhoneServer, phoneAddresses, PHONE_PORT_OFFSET } from './phone.js';
 import {
   setPublished, publishErrorResponse, checkLive, readSiteUrl, publicUrl, builtPage,
 } from './publish.js';
@@ -128,6 +129,7 @@ function createLock() {
  *   cookSocial?: object|(() => Promise<object|null>),
  *   marked?: object|((siteDir: string) => Promise<object|null>),
  *   components?: { catalog?: Object[], vpRoot?: string },
+ *   phone?: { host?: string, addresses?: (port: number) => string[] },
  * }} [options] - git and siteProcess override the real functions one by one (for tests);
  *   backup injects the draft-backup timers; fetch is used by the live check;
  *   components: the component catalog and the VP root its packages (and npm ranges) come from.
@@ -147,6 +149,7 @@ export async function startApp({
   cookSocial = undefined,
   marked = undefined,
   components: { catalog = CATALOG, vpRoot = ROOT } = {},
+  phone: { host: phoneHost = '0.0.0.0', addresses: phoneAddressesOf = phoneAddresses } = {},
 } = {}) {
   // Looked up on each use, so a caller can swap a function after start (tests do).
   const git = new Proxy({}, { get: (_, key) => gitOverrides[key] ?? defaultGit[key] });
@@ -497,6 +500,77 @@ export async function startApp({
     }
   });
 
+  // --- Phone capture (phone.js): the switch, pairing codes and paired phones. Mac only:
+  // these are app routes, behind refuseForeign like every other.
+  const phoneStore = createPhoneStore({ env });
+  const pairing = createPairing();
+  let phone = null; // the running phone server
+  let phoneError = null;
+  let phonePort = null; // set once the app server is bound
+  let phoneSwitching = Promise.resolve();
+
+  async function startPhone() {
+    if (phone) return;
+    try {
+      phone = await startPhoneServer({
+        port: phonePort, host: phoneHost, root: ROOT, store: phoneStore, pairing,
+        sites: () => listSites({ env }),
+        handleSite: (req, res, pathname) => handleSite(req, res, pathname),
+      });
+      phoneError = null;
+    } catch (err) {
+      phone = null;
+      phoneError = err.code === 'EADDRINUSE'
+        ? `Port ${phonePort} is in use by another program, so phones can’t connect. Quit that program and turn phone capture off and on again.`
+        : `Phone capture could not start: ${err.message}`;
+      console.warn(phoneError);
+    }
+  }
+  async function stopPhone() {
+    const running = phone;
+    phone = null;
+    pairing.cancel();
+    await running?.close();
+  }
+  /** One switch at a time. */
+  const switchPhone = (fn) => (phoneSwitching = phoneSwitching.then(fn, fn));
+
+  function phoneState() {
+    const port = phone?.port ?? phonePort;
+    return {
+      enabled: phoneStore.enabled,
+      running: Boolean(phone),
+      error: phoneStore.enabled ? phoneError : null,
+      port,
+      addresses: phone ? phoneAddressesOf(port).map((a) => `${a}/phone/`) : [],
+      devices: phoneStore.devices(),
+    };
+  }
+
+  app.add('GET', '/api/phone', (req, res) => sendJson(res, 200, phoneState()));
+
+  app.add('PUT', '/api/phone', async (req, res) => {
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== 'boolean') return sendJson(res, 400, { error: 'enabled must be true or false' });
+    await switchPhone(async () => {
+      phoneStore.setEnabled(enabled);
+      if (enabled) await startPhone(); else await stopPhone();
+    });
+    sendJson(res, 200, phoneState());
+  });
+
+  app.add('POST', '/api/phone/pairing', (req, res) => {
+    if (!phone) return sendJson(res, 409, { error: 'Turn phone capture on first.' });
+    const { code, expiresAt } = pairing.issue();
+    const urls = phoneAddressesOf(phone.port).map((a) => `${a}/phone/?code=${code}`);
+    sendJson(res, 200, { code, expiresAt, urls });
+  });
+
+  app.add('DELETE', '/api/phone/devices/:id', (req, res) => {
+    if (!phoneStore.removeDevice(req.params.id)) return sendJson(res, 404, { error: 'No such phone' });
+    sendJson(res, 200, phoneState());
+  });
+
   async function handleSite(req, res, pathname) {
     const match = pathname.match(SITE_PATH);
     let id;
@@ -654,6 +728,10 @@ export async function startApp({
   }
   programsUrl = programs.url;
 
+  // Phone capture comes back on with the app when the owner left it on.
+  phonePort = port === 0 ? 0 : bound + PHONE_PORT_OFFSET;
+  if (phoneStore.enabled) await startPhone();
+
   // However the process ends (a second Ctrl-C, process.exit, a crash), no detached preview survives it.
   const killPreviews = () => {
     previews.killAllSync?.();
@@ -668,6 +746,7 @@ export async function startApp({
         server.closeAllConnections?.();
       }),
       programs.close(),
+      stopPhone(),
     ]);
     await Promise.all([...new Set([...open.keys(), ...opening.keys()])].map((id) => closeSite(id)));
     await Promise.all([previews.stopAll(), ...[...layoutPreviews.keys()].map(closeLayoutPreview)]);
@@ -688,5 +767,9 @@ export async function startApp({
     return { app: app.routes(), site: site ? (await getOpen(site)).router.routes() : [] };
   }
 
-  return { server, port: bound, url: `http://${HOST}:${bound}`, programsUrl, close, shutdown, routeTables };
+  return {
+    server, port: bound, url: `http://${HOST}:${bound}`, programsUrl, close, shutdown, routeTables,
+    /** The phone server's port while it runs, else null (tests). */
+    get phonePort() { return phone?.port ?? null; },
+  };
 }

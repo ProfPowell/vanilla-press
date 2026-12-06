@@ -11,6 +11,7 @@ const statusEl = $('status');
 const errorEl = $('error');
 const enabled = $('phone-enabled');
 let pairTimer = null;
+let watching = 0; // the newest pairing watch; older ones stop
 
 function announce(message) {
   statusEl.textContent = statusEl.textContent === message ? `${message} ` : message;
@@ -81,15 +82,17 @@ async function makeCode() {
 
 /** While a code is showing, notice the new phone and refresh the list. */
 async function watchForPairing() {
-  const before = (await api('/api/phone')).devices.length;
+  const mine = ++watching;
+  const before = (await api('/api/phone')).devices.map((d) => d.id);
   const tick = async () => {
-    if (!pairTimer) return;
+    if (!pairTimer || mine !== watching) return;
     try {
       const state = await api('/api/phone');
-      if (state.devices.length > before) {
+      const added = state.devices.find((d) => !before.includes(d.id));
+      if (added) {
         clearCode();
         render(state);
-        announce(`Paired ${state.devices.at(-1).name}.`);
+        announce(`Paired ${added.name}.`);
         return;
       }
     } catch { /* keep trying while the code is showing */ }

@@ -129,7 +129,7 @@ function createLock() {
  *   cookSocial?: object|(() => Promise<object|null>),
  *   marked?: object|((siteDir: string) => Promise<object|null>),
  *   components?: { catalog?: Object[], vpRoot?: string },
- *   phone?: { host?: string, addresses?: (port: number) => string[] },
+ *   phone?: { host?: string, port?: number, addresses?: (port: number) => string[] },
  * }} [options] - git and siteProcess override the real functions one by one (for tests);
  *   backup injects the draft-backup timers; fetch is used by the live check;
  *   components: the component catalog and the VP root its packages (and npm ranges) come from.
@@ -149,7 +149,7 @@ export async function startApp({
   cookSocial = undefined,
   marked = undefined,
   components: { catalog = CATALOG, vpRoot = ROOT } = {},
-  phone: { host: phoneHost = '0.0.0.0', addresses: phoneAddressesOf = phoneAddresses } = {},
+  phone: { host: phoneHost = '0.0.0.0', port: phonePortGiven = null, addresses: phoneAddressesOf = phoneAddresses } = {},
 } = {}) {
   // Looked up on each use, so a caller can swap a function after start (tests do).
   const git = new Proxy({}, { get: (_, key) => gitOverrides[key] ?? defaultGit[key] });
@@ -552,6 +552,7 @@ export async function startApp({
   app.add('PUT', '/api/phone', async (req, res) => {
     const enabled = req.body?.enabled;
     if (typeof enabled !== 'boolean') return sendJson(res, 400, { error: 'enabled must be true or false' });
+    if (phonePort === null) return sendJson(res, 503, { error: 'Vanilla Press is still starting. Try again in a moment.' });
     await switchPhone(async () => {
       phoneStore.setEnabled(enabled);
       if (enabled) await startPhone(); else await stopPhone();
@@ -729,8 +730,8 @@ export async function startApp({
   programsUrl = programs.url;
 
   // Phone capture comes back on with the app when the owner left it on.
-  phonePort = port === 0 ? 0 : bound + PHONE_PORT_OFFSET;
-  if (phoneStore.enabled) await startPhone();
+  phonePort = phonePortGiven ?? (port === 0 ? 0 : bound + PHONE_PORT_OFFSET);
+  if (phoneStore.enabled) await switchPhone(() => (phoneStore.enabled ? startPhone() : null));
 
   // However the process ends (a second Ctrl-C, process.exit, a crash), no detached preview survives it.
   const killPreviews = () => {

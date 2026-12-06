@@ -34,6 +34,13 @@ const ITEM_KEYS = [
   'categories', 'grade', 'fields', 'photos',
 ];
 
+/**
+ * What a paired phone may set (phone.js marks its requests `req.vpPhone`): who can see
+ * an item, its address, links and video stay with the Mac.
+ */
+export const PHONE_ITEM_KEYS = ['title', 'rating', 'description', 'tags', 'categories', 'grade', 'fields', 'photos'];
+const itemKeys = (req) => (req.vpPhone ? PHONE_ITEM_KEYS : ITEM_KEYS);
+
 class HttpError extends Error {
   constructor(status, message, body = {}) {
     super(message);
@@ -289,7 +296,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
 
   router.add('POST', `${prefix}/catalogs/:id/items`, write((req, res) => {
     const catalog = need(req.params.id);
-    const partial = pick(body(req), ITEM_KEYS);
+    const partial = pick(body(req), itemKeys(req));
     checkSlug(partial.slug);
     // The item's own level is stored as given; what it shows at is the higher of that and
     // the collection's (effectiveLevel), so a collection made more public later takes its items along.
@@ -306,7 +313,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
   router.add('PUT', `${prefix}/catalogs/:id/items/:itemId`, write((req, res) => {
     const catalog = need(req.params.id);
     const cur = needItem(catalog, req.params.itemId);
-    const patch = pick(body(req), ITEM_KEYS);
+    const patch = pick(body(req), itemKeys(req));
     checkSlug(patch.slug);
     checkAccess(patch.access);
     const next = { ...cur, ...patch };

@@ -140,8 +140,13 @@ export function createPairing({ now = Date.now } = {}) {
 
 // --- Addresses ------------------------------------------------------------------------
 
-/** The Mac's Bonjour name (`TAP-M4.local`), or null. */
+let bonjourCache;
+/** The Mac's Bonjour name (`TAP-M4.local`), or null; asked once (the Phone screen polls). */
 function bonjourName() {
+  if (bonjourCache === undefined) bonjourCache = readBonjourName();
+  return bonjourCache;
+}
+function readBonjourName() {
   if (process.platform === 'darwin') {
     try {
       const name = execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 2000 }).trim();
@@ -246,6 +251,15 @@ function readJson(req) {
 const SITE_REQUEST = /^\/phone\/api\/sites\/([^/]+)(\/.*)$/;
 const MEDIA_REQUEST = /^\/phone\/media\/([^/]+)\/([^/]+)$/;
 
+/** Throw EADDRINUSE when something already listens on 127.0.0.1:port. */
+function probeLoopback(port) {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
+  });
+}
+
 /**
  * Start the phone server.
  * @param {{
@@ -287,7 +301,10 @@ export async function startPhoneServer({ port, host = '0.0.0.0', root, store, pa
         if (!body || !pairing.redeem(body.code)) {
           return sendJson(res, 403, { error: 'That code didn’t work. Make a new one on the Mac and scan it again.' });
         }
+        // A phone pairing again (a new code, or after clearing a Home Screen copy) replaces its old entry.
+        const previous = store.deviceForKey(cookieValue(req, COOKIE));
         const { device, key } = store.addDevice(body.name);
+        if (previous) store.removeDevice(previous.id);
         res.setHeader('Set-Cookie', `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${COOKIE_MAX_AGE}`);
         return sendJson(res, 200, { device });
       }
@@ -317,6 +334,7 @@ export async function startPhoneServer({ port, host = '0.0.0.0', root, store, pa
       if (siteReq && phoneMayAsk(method, siteReq[2])) {
         const target = `/api/sites/${siteReq[1]}${siteReq[2]}`;
         req.url = target + url.search;
+        req.vpPhone = true; // catalog-routes takes only what a phone may edit (PHONE_ITEM_KEYS)
         return await handleSite(req, res, target);
       }
       return sendJson(res, 404, { error: 'Not found' });
@@ -325,11 +343,16 @@ export async function startPhoneServer({ port, host = '0.0.0.0', root, store, pa
     }
   });
 
+  // macOS lets 0.0.0.0:P bind while another program holds 127.0.0.1:P (the program
+  // server's fallback port, say); this Mac's own requests would then reach that one.
+  if (port && host === '0.0.0.0') await probeLoopback(port);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => { server.off('error', reject); resolve(); });
   });
   bound = server.address().port;
+  // A later server error (EMFILE on accept, say) is logged, never left to crash the app.
+  server.on('error', (err) => console.warn(`Phone capture server: ${err.message}`));
 
   return {
     port: bound,

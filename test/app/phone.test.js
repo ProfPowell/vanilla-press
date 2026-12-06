@@ -308,6 +308,50 @@ describe('phone capture end to end', () => {
     assert.deepEqual(items.data.tags.map((t) => t.tag ?? t), ['nes']);
   });
 
+  it('a phone cannot change who sees an item, its address, links or video', async () => {
+    const itemId = (await phoneJson(`/phone/api/sites/${siteId}/catalogs/${catalogId}/items`)).data.items[0].id;
+    const path = `/phone/api/sites/${siteId}/catalogs/${catalogId}/items/${itemId}`;
+    const before = (await mac(`/api/sites/${siteId}/catalogs/${catalogId}/items/${itemId}`)).data;
+    const res = await phoneJson(path, { method: 'PUT', body: { access: 'private', slug: 'changed', links: [{ url: 'https://x.example' }], video: 'https://v.example', rating: 4 } });
+    assert.equal(res.status, 200, res.text);
+    const after = (await mac(`/api/sites/${siteId}/catalogs/${catalogId}/items/${itemId}`)).data;
+    assert.equal(after.access, before.access);
+    assert.equal(after.slug, before.slug);
+    assert.deepEqual(after.links, before.links);
+    assert.equal(after.video, before.video);
+    assert.equal(after.rating, 4, 'what the phone edits still saves');
+    const made = await phoneJson(`/phone/api/sites/${siteId}/catalogs/${catalogId}/items`, { method: 'POST', body: { title: 'Pinned', access: 'private', slug: 'chosen' } });
+    assert.equal(made.status, 201, made.text);
+    assert.equal(made.data.access, 'public', 'a new item follows the collection');
+    assert.notEqual(made.data.slug, 'chosen');
+  });
+
+  it('encoded and dot-segment paths do not get past the allowlist', async () => {
+    for (const p of [
+      `/phone/api/sites/${siteId}/catalogs/%2e%2e/%2e%2e/documents`,
+      `/phone/api/sites/${siteId}/catalogs/x%2F..%2F..%2Fdocuments`,
+      `/phone/api/sites/${siteId}/../../api/sites`,
+      `/phone/media/${siteId}/..%2F..%2Fpackage.json`,
+      `/phone/media/${siteId}/%2e%2e%2fpackage.json`,
+      '/phone/vp/..%2F..%2Fsrc%2Fapp%2Fphone.js',
+    ]) {
+      const res = await phoneJson(p);
+      assert.notEqual(res.status, 200, p);
+      assert.ok(!res.text.includes('cook-ssg') && !res.text.includes('createPhoneStore'), p);
+    }
+  });
+
+  it('pairing again from a paired phone replaces its old entry', async () => {
+    const { code } = (await mac('/api/phone/pairing', { method: 'POST' })).data;
+    const ok = await phoneJson('/phone/api/pair', { method: 'POST', body: { code, name: 'Test phone 2' } });
+    assert.equal(ok.status, 200, ok.text);
+    const old = cookie;
+    cookie = ok.headers['set-cookie'][0].split(';')[0];
+    const devices = (await mac('/api/phone')).data.devices;
+    assert.deepEqual(devices.map((d) => d.name), ['Test phone 2']);
+    assert.equal((await raw(phonePort, '/phone/api/me', { headers: { cookie: old } })).status, 401);
+  });
+
   it('a phone cannot publish, delete or change a design', async () => {
     const itemId = (await phoneJson(`/phone/api/sites/${siteId}/catalogs/${catalogId}/items`)).data.items[0].id;
     const base = `/phone/api/sites/${siteId}/catalogs/${catalogId}`;
@@ -330,6 +374,22 @@ describe('phone capture end to end', () => {
     assert.equal((await mac(`/api/phone/devices/${id}`, { method: 'DELETE' })).status, 200);
     assert.equal((await phoneJson('/phone/api/me')).status, 401);
     assert.equal((await mac(`/api/phone/devices/${id}`, { method: 'DELETE' })).status, 404);
+  });
+
+  it('a port another program holds on this Mac only is reported as in use, not shared', async () => {
+    const { createServer } = await import('node:net');
+    const squatter = createServer();
+    await new Promise((r) => squatter.listen(0, '127.0.0.1', r));
+    const port = squatter.address().port;
+    const other = await startApp({ port: 0, env: { VP_CONFIG_DIR: join(root, 'config-squat') }, git: fakeGit, phone: { port, addresses: () => [] } });
+    try {
+      const state = (await (await fetch(`${other.url}/api/phone`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"enabled":true}' })).json());
+      assert.equal(state.running, false);
+      assert.match(state.error, new RegExp(`Port ${port} is in use`));
+    } finally {
+      await other.close();
+      await new Promise((r) => squatter.close(r));
+    }
   });
 
   it('the switch is remembered across a restart, and turning it off closes the phone server', async () => {

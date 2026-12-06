@@ -19,6 +19,26 @@ class Unpaired extends Error {}
 const cache = { sites: null, catalogs: new Map(), agencies: new Map() };
 let flash = '';
 let leaving = null; // () => boolean: whether the open form may be left without asking
+let formDirty = () => false; // whether the open form has unsaved changes or uploads running
+
+/** A form's unsaved draft in sessionStorage; `base` ties it to the item version it started from. */
+function draftStore(hash, base) {
+  const key = `vp-phone-draft:${hash}`;
+  return {
+    read() {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+        return saved && saved.base === base ? saved.draft : null;
+      } catch { return null; }
+    },
+    write(draft) {
+      try { sessionStorage.setItem(key, JSON.stringify({ base, draft })); } catch { /* private mode or full: in memory only */ }
+    },
+    clear() {
+      try { sessionStorage.removeItem(key); } catch { /* nothing kept */ }
+    },
+  };
+}
 
 // --- DOM helper -------------------------------------------------------------------------
 
@@ -121,7 +141,7 @@ function pairView(message) {
       try {
         await api('/pair', { method: 'POST', body: { code: codeInput.value, name: name.value } });
         history.replaceState(null, '', '/phone/');
-        flash = 'This phone is paired. Add it to your Home Screen to get back here quickly.';
+        flash = 'This phone is paired. To get back here quickly, use Share → Add to Home Screen. If the Home Screen copy asks to pair, make a new code on the Mac and type it in there.';
         route();
       } catch (err) {
         status.textContent = '';
@@ -132,7 +152,7 @@ function pairView(message) {
   },
   h('label', { for: 'pair-code' }, 'Pairing code'),
   codeInput,
-  h('p', { class: 'phone-hint' }, 'On the Mac: Vanilla Press → Phone → Pair a phone. Scanning the code fills this in.'),
+  h('p', { class: 'phone-hint' }, 'On the Mac: Vanilla Press → Phone → Make a pairing code. Scan the QR code with the camera, or type the six digits.'),
   h('label', { for: 'pair-name' }, 'Name this phone'),
   name,
   h('p', { class: 'phone-hint' }, 'The Mac lists paired phones by this name, so you can remove one later.'),
@@ -214,12 +234,23 @@ async function itemView({ siteId, catalogId, itemId }) {
 
 function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
   let design = c.design || { fields: [], lists: [] };
-  const draft = structuredClone(item || {});
+  // iOS may reload the page while the camera is open: the draft is kept in sessionStorage
+  // (for this form, and this version of the item) until it is saved or abandoned.
+  const keep = draftStore(location.hash, item?.updated || 'new');
+  const restored = keep.read();
+  const draft = restored || structuredClone(item || {});
   draft.photos ||= []; draft.categories ||= {}; draft.fields ||= {}; draft.tags ||= [];
-  let dirty = false;
-  let busy = false;
-  const touch = () => { dirty = true; };
-  leaving = () => !dirty || confirm('Leave without saving? Photos you added stay in the media library.');
+  let dirty = Boolean(restored);
+  let uploading = 0; // photo uploads in flight
+  let saving = false;
+  const touch = () => { dirty = true; keep.write(draft); };
+  formDirty = () => dirty || uploading > 0;
+  leaving = () => {
+    if (!formDirty()) return true;
+    if (!confirm('Leave without saving? Photos you added stay in the media library.')) return false;
+    keep.clear();
+    return true;
+  };
 
   const status = h('p', { class: 'phone-status', role: 'status', id: 'item-status' });
   const error = h('p', { class: 'phone-error', role: 'alert', id: 'item-error', hidden: true });
@@ -240,7 +271,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
     const files = [...(input.files || [])];
     input.value = '';
     if (!files.length) return;
-    busy = true; setError('');
+    uploading++; setError('');
     const failed = [];
     for (let i = 0; i < files.length; i++) {
       status.textContent = files.length > 1 ? `Uploading photo ${i + 1} of ${files.length}…` : 'Uploading photo…';
@@ -250,12 +281,12 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
         draft.photos.push({ file, main: false });
         touch(); drawPhotos();
       } catch (err) {
-        if (err instanceof Unpaired) { busy = false; throw err; }
+        if (err instanceof Unpaired) { uploading--; throw err; }
         failed.push(err.message);
       }
     }
-    busy = false;
-    status.textContent = '';
+    uploading--;
+    if (!uploading) status.textContent = '';
     if (failed.length) setError(`Not uploaded: ${failed.join(' ')}`);
   };
   const pick = (label, attrs) => h('label', { class: 'phone-button phone-pick' }, label,
@@ -385,8 +416,11 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
 
   // Save
   const save = async (again) => {
-    if (busy) { setError('Wait for the photos to finish uploading.'); return; }
-    busy = true; setError(''); status.textContent = 'Saving…';
+    if (uploading) { setError('Wait for the photos to finish uploading, then save.'); return; }
+    if (saving) return;
+    saving = true; setError(''); status.textContent = 'Saving…';
+    const pickers = [...app.querySelectorAll('input[type=file]')];
+    pickers.forEach((i) => { i.disabled = true; }); // no upload may start that this save would miss
     const body = itemBody(draft);
     const base = `${siteApi(siteId)}/catalogs/${encodeURIComponent(c.id)}/items`;
     try {
@@ -394,6 +428,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
         ? await api(`${base}/${encodeURIComponent(item.id)}`, { method: 'PUT', body })
         : await api(base, { method: 'POST', body });
       dirty = false;
+      keep.clear();
       flash = item ? `Saved “${saved.title}”.` : `Saved “${saved.title}” as a draft. Finish and publish it on the Mac.`;
       location.hash = again ? routeHash({ siteId, catalogId: c.id, view: 'new' }) : routeHash({ siteId, catalogId: c.id });
       if (again) route(); // same hash when adding another from a new item
@@ -402,7 +437,8 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
       setError(err.message);
       status.textContent = '';
     } finally {
-      busy = false;
+      saving = false;
+      pickers.forEach((i) => { i.disabled = false; });
     }
   };
   const fail = (err) => { if (err instanceof Unpaired) pairView(err.message); else setError(err.message); };
@@ -411,6 +447,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
   show(item ? (item.title || 'Item') : 'New item',
     takeFlash(),
     h('h1', {}, item ? 'Edit item' : `New ${c.title} item`),
+    restored ? h('p', { class: 'phone-flash', role: 'status' }, 'Restored what you entered before the page reloaded. Save to keep it.') : null,
     published ? h('p', { class: 'phone-hint' }, 'This item is published. Your changes are saved here; publish them from the Mac to update the site.') : null,
     h('form', { onsubmit: (e) => { e.preventDefault(); save(false).catch(fail); }, id: 'item-form' },
       h('h2', {}, 'Photos'),
@@ -445,6 +482,7 @@ async function route() {
   const r = parseRoute(location.hash);
   current = location.hash;
   leaving = null;
+  formDirty = () => false;
   try {
     if (r.view === 'sites') await sitesView();
     else if (r.view === 'catalogs') await catalogsView(r);
@@ -456,6 +494,7 @@ async function route() {
   }
 }
 
+window.addEventListener('beforeunload', (e) => { if (formDirty()) e.preventDefault(); });
 window.addEventListener('hashchange', () => {
   if (location.hash === current) return;
   if (leaving && !leaving()) { history.replaceState(null, '', current); return; }

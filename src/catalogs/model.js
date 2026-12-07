@@ -19,6 +19,9 @@ export class ChoiceInUseError extends Error {
   }
 }
 
+/** The longest a category (choice) name may be, in characters. */
+export const MAX_CHOICE_LABEL = 50;
+
 /**
  * A new id: prefix + '_' + 10 random base36 characters.
  * @param {'cat'|'item'|'f'|'l'|'c'} prefix
@@ -111,6 +114,7 @@ export function validateDesign(design) {
     for (const c of choices) {
       claim(c?.id, 'Choice');
       if (!c?.label) errors.push(`${listLabel}: a choice needs a label`);
+      else if (String(c.label).trim().length > MAX_CHOICE_LABEL) errors.push(`${listLabel}: keep a choice name to ${MAX_CHOICE_LABEL} characters ("${String(c.label).slice(0, 20)}…")`);
       walk(c?.children ?? [], listLabel);
     }
   };

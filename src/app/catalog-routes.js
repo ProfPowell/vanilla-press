@@ -14,6 +14,7 @@ import { sendJson } from '../server/router.js';
 import { validAccess } from '../schema/content-schema.js';
 import {
   ChoiceInUseError, addChoice, renameChoice, removeChoice, validateDesign, validateItem, isSlug,
+  MAX_CHOICE_LABEL,
 } from '../catalogs/model.js';
 import { TEMPLATES, designFromTemplate } from '../catalogs/templates.js';
 import { AGENCIES } from '../catalogs/grading.js';
@@ -134,6 +135,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
   };
   const needLabel = (label) => {
     if (typeof label !== 'string' || !label.trim()) throw new HttpError(400, 'A label is required');
+    if (label.trim().length > MAX_CHOICE_LABEL) throw new HttpError(400, `Keep a category name to ${MAX_CHOICE_LABEL} characters`);
     return label.trim();
   };
   /** A slug the client gives must be what slugify produces: it becomes a path and a URL. */

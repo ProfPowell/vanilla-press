@@ -123,6 +123,11 @@ describe('catalog routes', () => {
     assert.equal(removed.data.design.lists[0].choices.some((c) => c.id === choiceId), false);
 
     assert.equal((await api(`/catalogs/${cat.id}/choices`, { method: 'POST', body: { listId: 'l_nope', label: 'x' } })).status, 404);
+    const long = 'x'.repeat(51);
+    const tooLong = await api(`/catalogs/${cat.id}/choices`, { method: 'POST', body: { listId, label: long } });
+    assert.equal(tooLong.status, 400);
+    assert.match(tooLong.data.error, /50 characters/);
+    assert.equal((await api(`/catalogs/${cat.id}/choices`, { method: 'POST', body: { listId, label: `  ${'y'.repeat(50)}  ` } })).status, 200);
     assert.equal((await api(`/catalogs/${cat.id}/choices`, { method: 'POST', body: { listId, label: ' ' } })).status, 400);
     assert.equal((await api(`/catalogs/${cat.id}/choices/c_x`, { method: 'DELETE' })).status, 400);
   });

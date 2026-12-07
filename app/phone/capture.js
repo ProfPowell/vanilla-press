@@ -304,7 +304,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
       const names = new Map(flattenChoices(list.choices));
       const id = `list-${list.id}`;
       const add = h('div', { class: 'phone-row', hidden: true },
-        h('input', { type: 'text', 'aria-label': `New ${list.label}`, placeholder: `New ${list.label}` }),
+        h('input', { type: 'text', 'aria-label': `New ${list.label}`, placeholder: `New ${list.label}`, maxlength: '50' }), // the server's MAX_CHOICE_LABEL
         h('button', {
           type: 'button',
           onclick: async (e) => {

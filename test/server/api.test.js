@@ -364,6 +364,24 @@ describe('API', () => {
       assert.ok(existsSync(join(MEDIA_DIR, data.filename)));
     });
 
+    it('upload removes where a photo was taken, keeping its turn', async () => {
+      const exif = Buffer.from([
+        ...Buffer.from('Exif\0\0MM'), 0, 42, 0, 0, 0, 8,
+        0, 2, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 38, 0, 0, 0, 0,
+        ...Buffer.from('GPSLatitude 40.7'),
+      ]);
+      const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (exif.length + 2) >> 8, (exif.length + 2) & 255]), exif]);
+      const plain = jpeg(40, 30);
+      const tagged = Buffer.concat([plain.subarray(0, 2), app1, plain.subarray(2)]);
+      const { status, data } = await upload(tagged, 'pocket.jpg');
+      assert.equal(status, 201);
+      const stored = readFileSync(join(MEDIA_DIR, data.filename));
+      assert.equal(stored.includes(Buffer.from('GPSLatitude')), false);
+      assert.equal(stored.includes(Buffer.from('Exif')), true, 'the Orientation stays');
+      assert.equal(data.size, stored.length);
+      assert.equal(data.width, 40);
+    });
+
     it('upload with alt "" stores decorative', async () => {
       const { data } = await upload(jpeg(2, 2), 'deco.jpg', { alt: '' });
       assert.equal(data.alt, '');

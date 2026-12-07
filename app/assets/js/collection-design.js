@@ -6,7 +6,7 @@
  * @module collection-design
  */
 import { api, h } from './app-api.js';
-import { newId, slugify } from '../../../src/catalogs/model.js';
+import { newId, slugify, MAX_CHOICE_LABEL } from '../../../src/catalogs/model.js';
 
 const LEVELS = [['public', 'Public'], ['friends', 'Friends'], ['private', 'Private']];
 const TYPES = [['text', 'Text'], ['number', 'Number'], ['money', 'Money'], ['date', 'Date'], ['bool', 'Yes/no'], ['url', 'Link'], ['choice', 'Choice']];
@@ -226,7 +226,7 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
 
   function choiceTree(list, choices) {
     return h('ul', { class: 'design-choices' }, ...choices.map((c) => {
-      const label = h('input', { type: 'text', 'aria-label': 'Choice name', 'data-key': `choice:${c.id}`, maxlength: '80', autocomplete: 'off' });
+      const label = h('input', { type: 'text', 'aria-label': 'Choice name', 'data-key': `choice:${c.id}`, maxlength: String(MAX_CHOICE_LABEL), autocomplete: 'off' });
       label.value = c.label;
       label.addEventListener('input', () => { c.label = label.value; markDirty(); });
       const child = h('button', { type: 'button', 'data-role': 'add-child', 'aria-label': `Add a choice under ${c.label}` }, 'Add child');

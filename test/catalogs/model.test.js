@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  newId, slugify, uniqueSlug, validateDesign, validateItem, effectiveLevel,
+  newId, slugify, uniqueSlug, validateDesign, MAX_CHOICE_LABEL, validateItem, effectiveLevel,
   findChoice, ancestorIds, addChoice, renameChoice, removeChoice, ChoiceInUseError,
 } from '../../src/catalogs/model.js';
 
@@ -85,6 +85,16 @@ test('removeChoice refuses a choice in use', () => {
   const d2 = removeChoice(d, 'l_den', 'c_5', items);
   assert.equal(findChoice(d2, 'l_den', 'c_5'), null);
   assert.notEqual(findChoice(d, 'l_den', 'c_5'), null);
+});
+
+test('validateDesign: a choice name is at most MAX_CHOICE_LABEL (50) characters', () => {
+  assert.equal(MAX_CHOICE_LABEL, 50);
+  const ok = coins();
+  ok.lists[0].choices[0].label = 'x'.repeat(50);
+  assert.deepEqual(validateDesign(ok), []);
+  const long = coins();
+  long.lists[0].choices[0].label = 'x'.repeat(51);
+  assert.ok(validateDesign(long).some((m) => /50 characters/.test(m)));
 });
 
 test('validateDesign', () => {

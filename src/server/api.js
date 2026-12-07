@@ -40,6 +40,7 @@ import { normalizeCredit, storedCredit, validCredit, mediaSource } from '../medi
 import { MAX_BYTES, LARGE_BYTES, tooLargeMessage, unsupportedMessage } from '../media/limits.js';
 import { mediaUsage, mediaSrc, linkedIndex, linkedKey, linkedUrl } from '../media/usage.js';
 import { kindOf } from '../media/types.js';
+import { stripLocation } from '../media/strip-location.js';
 import { getConfig, setConfig, getAllConfig } from '../store/config.js';
 import { listCatalogs, listItems } from '../store/catalogs.js';
 import { listThemes } from '../themes/list-themes.js';
@@ -506,6 +507,12 @@ export function mountApi(router, db, options) {
   const nameTaken = (name) => existsSync(join(mediaDir, name))
     || Boolean(db.prepare('SELECT 1 FROM media WHERE filename = ?').get(name));
 
+  /** The bytes less any metadata that says where a photo was taken, as a Buffer. */
+  function withoutLocation(data) {
+    const clean = stripLocation(data);
+    return clean === data ? data : Buffer.from(clean.buffer, clean.byteOffset, clean.length);
+  }
+
   /** Write the file and insert its row; a failed insert removes the file again. */
   function storeMedia(row, data) {
     writeFileAtomic(join(mediaDir, row.filename), data);
@@ -560,6 +567,8 @@ export function mountApi(router, db, options) {
       sendJson(res, 413, { error: tooLargeMessage(file.filename, file.data.length) });
       return;
     }
+    // Where a photo was taken never reaches the library or the site.
+    file.data = withoutLocation(file.data);
     const info = inspectFile(file.data, file.filename);
     if (!info) {
       sendJson(res, 415, { error: unsupportedMessage(file.filename) });
@@ -777,6 +786,7 @@ export function mountApi(router, db, options) {
       sendJson(res, 413, { error: tooLargeMessage('This image', data.length) });
       return;
     }
+    data = withoutLocation(data);
     const info = inspectFile(data, name);
     if (!info || info.kind !== 'image') {
       sendJson(res, 415, { error: 'The service sent something that is not an image Vanilla Press accepts' });

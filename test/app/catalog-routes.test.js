@@ -166,7 +166,9 @@ describe('catalog routes', () => {
     const bad = await api(path, { method: 'PUT', body: { rating: 9 } });
     assert.equal(bad.status, 400);
     assert.ok(bad.data.errors.length > 0);
-    assert.equal((await api(`/catalogs/${cat.id}/items`, { method: 'POST', body: { title: '' } })).status, 400);
+    // A collection with a lookup may start untitled (see catalog-untitled-routes); one without may not.
+    const plain = await makeCatalog({ title: 'Plain', template: 'us-coins' });
+    assert.equal((await api(`/catalogs/${plain.id}/items`, { method: 'POST', body: { title: '' } })).status, 400);
     assert.equal((await api(path, { method: 'DELETE' })).status, 204);
     assert.equal((await api(path)).status, 404);
     assert.equal((await api(`/catalogs/${cat.id}/items/item_x`, { method: 'PUT', body: { title: 'x' } })).status, 404);

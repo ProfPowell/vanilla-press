@@ -23,15 +23,16 @@ export function cleanCredit(credit) {
  * @param {() => object} o.getDesign
  * @param {object} o.draft the form's draft; filled in place
  * @param {Function} o.fill fillFromMatch
- * @param {() => void} [o.onFilled] redraw the form after the draft changed
- * @param {(msg: string) => void} o.setError the form's error line
- * @param {(file: File, credit: object) => Promise<string>} o.upload stores a cover, returns its filename
+ * @param {(out: {filled: string[]}) => void} [o.onFilled] redraw the form after the draft changed
+ * @param {() => void} [o.onCoverAdded] the draft's photos changed because a cover was stored
+ * @param {(file: File, credit: object, alt: string) => Promise<string>} o.upload stores a cover, returns its filename
  * @param {(msg: string) => void} [o.onUnpaired]
  * @param {string} [o.scanLabel] the photo button's words
+ * @param {string} [o.pickClass] the photo button's classes
  * @param {string|null} [o.capture] the file input's capture hint; null for none (the Mac)
  * @returns {{el: HTMLElement, beforeSave: () => Promise<{warning?: string}>}|null}
  */
-export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled = () => {}, setError, upload, onUnpaired = () => {}, scanLabel = 'Scan barcode', capture = 'environment' }) {
+export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled = () => {}, onCoverAdded = () => {}, upload, onUnpaired = () => {}, scanLabel = 'Scan barcode', pickClass = 'phone-button phone-pick', capture = 'environment' }) {
   if (!kind) return null;
   const h = (tag, attrs = {}, ...kids) => {
     const el = document.createElement(tag);
@@ -50,6 +51,9 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
   let busy = false;
 
   const status = h('p', { class: 'phone-status', role: 'status', id: 'lookup-status' });
+  // Failures show here, beside the row, not in the form's own error line (which can be off-screen).
+  const error = h('p', { class: 'phone-error error', role: 'alert', id: 'lookup-error', hidden: true });
+  const setError = (msg) => { error.textContent = msg || ''; error.hidden = !msg; };
   const results = h('div', { id: 'lookup-results', class: 'phone-lookup-results' });
   const note = h('p', { class: 'phone-hint', id: 'lookup-note' });
   const filled = h('div', { id: 'lookup-filled', class: 'phone-hint', role: 'status' });
@@ -101,7 +105,10 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
   function showMatches(data) {
     const matches = data?.matches || [];
     note.textContent = data?.note || '';
-    if (!matches.length) { results.replaceChildren(h('p', { class: 'phone-hint' }, 'Nothing found. Try the title, or fill it in by hand.')); return; }
+    if (!matches.length) {
+      results.replaceChildren(...(data?.note ? [] : [h('p', { class: 'phone-hint' }, 'Nothing found. Try the title, or fill it in by hand.')]));
+      return;
+    }
     results.replaceChildren(...matches.map((m) => h('button', { type: 'button', class: 'phone-lookup-match', onclick: () => pickMatch(m) },
       m.hasCover ? h('img', { src: coverUrl(m), alt: '', loading: 'lazy' }) : h('span', { class: 'phone-thumb-empty' }),
       h('span', {}, h('strong', {}, m.title), h('span', { class: 'phone-meta' }, m.line || '')))));
@@ -110,7 +117,7 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
   function pickMatch(m) {
     const out = fill(getDesign(), draft, m);
     Object.assign(draft, out.draft);
-    onFilled();
+    onFilled(out);
     const site = PLAIN_SITE[m.credit?.site] || m.credit?.site || 'the lookup';
     const lines = [h('p', {}, out.filled.length
       ? `Filled from ${site}: ${out.filled.map((l) => l.toLowerCase()).join(', ')}. Check them, then Save.`
@@ -150,9 +157,10 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
       const blob = await res.blob();
       const type = blob.type || res.headers.get('Content-Type') || 'image/jpeg';
       const file = new File([blob], `cover-${m.source}-${m.id}.${EXT[type] || 'jpg'}`, { type });
-      const name = await upload(file, cleanCredit(credit));
+      const name = await upload(file, cleanCredit(credit), `Cover of ${m.title}`);
       draft.photos = [{ file: name, main: true }, ...(draft.photos || []).map((p) => ({ ...p, main: false }))];
       chosen = null; coverBox.replaceChildren(); coverBox.hidden = true;
+      onCoverAdded();
       return {};
     } catch (err) {
       return { warning: `Saved without the cover: ${err.message}` };
@@ -162,9 +170,9 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
   const el = h('section', { id: 'lookup', class: 'phone-lookup', 'aria-label': 'Look up' },
     h('h2', {}, 'Look up'),
     h('div', { class: 'phone-row' },
-      h('label', { class: 'phone-button phone-pick' }, scanLabel, scan),
+      h('label', { class: pickClass }, scanLabel, scan),
       text, searchButton),
-    status, results, note, filled, coverBox);
+    status, error, results, note, filled, coverBox);
   // A photo dropped on the row is read like a chosen one; anything else is ignored.
   el.addEventListener('dragover', (e) => e.preventDefault());
   el.addEventListener('drop', (e) => {

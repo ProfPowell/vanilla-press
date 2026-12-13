@@ -8,7 +8,7 @@ import { fillFromMatch, lookupKind } from '/phone/lookup-fill.js';
 import { createLookupRow } from './lookup-row.js';
 import {
   effectiveAccess, flattenChoices, parseRoute, routeHash, itemBody, fieldValue, fieldText,
-  findItems, guessPhoneName,
+  findItems, guessPhoneName, photoForm,
 } from './capture-model.js';
 
 const app = document.getElementById('app');
@@ -90,12 +90,8 @@ async function api(path, { method = 'GET', body } = {}) {
 const siteApi = (siteId) => `/sites/${encodeURIComponent(siteId)}`;
 const mediaUrl = (siteId, file) => `/phone/media/${encodeURIComponent(siteId)}/${encodeURIComponent(file)}`;
 
-async function uploadPhoto(siteId, file, access, credit) {
-  const form = new FormData();
-  form.append('file', file, file.name || 'photo.jpg');
-  form.append('access', access);
-  if (credit) form.append('credit', JSON.stringify(credit));
-  const res = await fetch(`/phone/api${siteApi(siteId)}/media`, { method: 'POST', body: form, credentials: 'same-origin' });
+async function uploadPhoto(siteId, file, access, credit, alt) {
+  const res = await fetch(`/phone/api${siteApi(siteId)}/media`, { method: 'POST', body: photoForm(file, access, credit, alt), credentials: 'same-origin' });
   let data = null;
   try { data = await res.json(); } catch { /* no body */ }
   if (res.status === 401) throw new Unpaired('This phone isn’t paired.');
@@ -385,8 +381,8 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
     draft,
     fill: fillFromMatch,
     onFilled: () => { title.value = draft.title || ''; drawLists(); drawFields(); touch(); },
-    setError: (msg) => setError(msg),
-    upload: (file, credit) => uploadPhoto(siteId, file, effectiveAccess(draft.access, c.access), credit),
+    onCoverAdded: () => touch(),
+    upload: (file, credit, alt) => uploadPhoto(siteId, file, effectiveAccess(draft.access, c.access), credit, alt),
     onUnpaired: (msg) => pairView(msg),
   });
 

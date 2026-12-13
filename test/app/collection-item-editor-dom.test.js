@@ -608,4 +608,96 @@ describe('Item editor: Look up', () => {
     assert.ok(putBody());
     assert.match(text($('#item-status')), /Saved without the cover: Look it up again/);
   });
+
+  it('a failed lookup shows in the row beside Look up, not in the form error line', async () => {
+    await open(item(), gamesCatalog());
+    responders[`POST /catalogs/cat_1/lookup`] = () => Response.json({ error: 'That code doesn’t look right (the check digit is wrong). Check it and try again.' }, { status: 400 });
+    $('#lookup-text').value = '9780261103345'; click($('#lookup-search')); await settle();
+    assert.match(text($('#lookup #lookup-error')), /check digit/);
+    assert.equal($('#lookup-error').getAttribute('role'), 'alert');
+    assert.equal($('#item-error').hasAttribute('hidden'), true);
+  });
+
+  it('the stored cover has the alt text "Cover of <title>"', async () => {
+    await open(item(), gamesCatalog());
+    responders[`GET /catalogs/cat_1/lookup/cover/openlibrary/OL1M`] = () => coverResponse();
+    await search();
+    click($('#lookup-results button')); await settle();
+    $('#use-cover').checked = true;
+    click($('#item-save')); await settle();
+    assert.equal(uploads[0].opts.alt, 'Cover of The Hobbit');
+  });
+
+  it('the photo button is a Mac button', async () => {
+    await open(item(), gamesCatalog());
+    const label = $('#lookup label.phone-pick');
+    assert.match(label.getAttribute('class'), /\bbtn\b/);
+    assert.doesNotMatch(label.getAttribute('class'), /phone-button/);
+  });
+
+  it('a fill that sets the title of a never-published item sets its address too', async () => {
+    await open(item({ title: '', slug: 'item' }), gamesCatalog());
+    await search();
+    click($('#lookup-results button')); await settle();
+    assert.equal($('#item-slug').value, 'the-hobbit');
+    $('#use-cover').checked = false;
+    click($('#item-save')); await settle();
+    assert.equal(putBody().slug, 'the-hobbit');
+  });
+
+  it('an address the owner edited is left alone by a fill', async () => {
+    await open(item({ title: '', slug: 'item' }), gamesCatalog());
+    change($('#item-slug'), 'my-own');
+    await search();
+    click($('#lookup-results button')); await settle();
+    assert.equal($('#item-slug').value, 'my-own');
+    click($('#item-save')); await settle();
+    assert.equal(putBody().slug, 'my-own');
+  });
+
+  it('a fill never changes the address of a published item, nor when it leaves the title alone', async () => {
+    await open(item({ title: '', slug: 'item', published: '2026-02-01T00:00:00Z', status: 'published' }), gamesCatalog());
+    await search();
+    click($('#lookup-results button')); await settle();
+    assert.equal($('#item-slug').value, 'item');
+    await open(item({ title: 'Mario', slug: 'mario' }), gamesCatalog());
+    await search();
+    click($('#lookup-results button')); await settle();
+    assert.equal($('#item-slug').value, 'mario');
+  });
+
+  it('Publish keeps the "Saved without the cover" warning in the status', async () => {
+    responders['POST /catalogs/cat_1/items/item_1/publish'] = () => Response.json({ status: 'pushed', sha: 'abc', url: 'https://x.test/c/' });
+    responders['GET /catalogs/cat_1/items/item_1'] = () => Response.json(item({ status: 'published', published: '2026-03-01T00:00:00Z' }));
+    responders[`GET /catalogs/cat_1/lookup/cover/openlibrary/OL1M`] = () => Response.json({ error: "That cover couldn't be fetched." }, { status: 502 });
+    await open(item(), gamesCatalog());
+    await search();
+    click($('#lookup-results button')); await settle();
+    $('#use-cover').checked = true;
+    click($('#item-publish')); await settle();
+    const status = text($('#item-status'));
+    assert.match(status, /Published\./);
+    assert.match(status, /Saved without the cover: That cover couldn't be fetched\./);
+  });
+});
+
+describe('Items list: New item for a lookup collection', () => {
+  it('may be created untitled, so the lookup can name it', async () => {
+    responders['POST /catalogs/cat_1/items'] = () => Response.json(item({ id: 'item_9', title: '', slug: 'item' }), { status: 201 });
+    responders['GET /catalogs/cat_1/items/item_9'] = () => Response.json(item({ id: 'item_9', title: '', slug: 'item' }));
+    const view = createItemsView({ siteId: 'my site', container, catalog: catalog({ template: 'retro-games' }), agencies, confirm, upload, downscale, onCounts() {} });
+    await view.show(); await settle();
+    click($('#items-new')); await settle();
+    assert.deepEqual(calls.find((c) => c.method === 'POST').body, { title: '' });
+    assert.ok($('#item-title'), 'the editor opened');
+    assert.equal($('#items-error')?.hasAttribute('hidden') ?? true, true);
+  });
+
+  it('still needs a title in a collection without a lookup', async () => {
+    const view = createItemsView({ siteId: 'my site', container, catalog: catalog(), agencies, confirm, upload, downscale, onCounts() {} });
+    await view.show(); await settle();
+    click($('#items-new')); await settle();
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+    assert.match(text($('#items-error')), /Give the item a title/);
+  });
 });

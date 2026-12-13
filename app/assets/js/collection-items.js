@@ -6,6 +6,7 @@
  */
 import { api, h, formatDate } from './app-api.js';
 import { effectiveLevel } from '../../../src/catalogs/model.js';
+import { lookupKind } from '../../../src/catalogs/lookup-fill.js';
 import { createItemEditor } from './collection-item-editor.js';
 import { createExportView, createImportView } from './collection-csv.js';
 
@@ -200,7 +201,8 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
 
   async function createItem() {
     const title = parts.newTitle.value.trim();
-    if (!title) { setError('Give the item a title.'); parts.newTitle.focus?.(); return; }
+    // A collection with a lookup may start untitled: the lookup gives it a title and an address.
+    if (!title && !lookupKind(catalog)) { setError('Give the item a title.'); parts.newTitle.focus?.(); return; }
     setError('');
     try {
       const created = await api(base, { method: 'POST', body: { title } });
@@ -215,7 +217,8 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
 
   // --- Build ---
   parts.error = h('p', { id: 'items-error', class: 'error', role: 'alert', hidden: true });
-  parts.newTitle = h('input', { type: 'text', id: 'items-new-title', maxlength: '160', placeholder: 'Title of the new item', 'aria-label': 'Title of the new item', autocomplete: 'off' });
+  const newPlaceholder = () => (lookupKind(catalog) ? 'Title of the new item (or leave empty and look it up)' : 'Title of the new item');
+  parts.newTitle = h('input', { type: 'text', id: 'items-new-title', maxlength: '160', placeholder: newPlaceholder(), 'aria-label': 'Title of the new item', autocomplete: 'off' });
   parts.newTitle.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); createItem(); } });
   parts.newButton = h('button', { type: 'button', id: 'items-new', class: 'primary' }, 'New item');
   parts.newButton.addEventListener('click', createItem);
@@ -247,6 +250,7 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
     /** The collection changed: new items and an open editor use it (an open editor keeps its edits). */
     setCatalog(next) {
       catalog = next;
+      parts.newTitle.setAttribute('placeholder', newPlaceholder());
       editor?.setCatalog(next);
       if (!editor) drawList();
     },

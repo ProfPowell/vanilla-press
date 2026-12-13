@@ -52,6 +52,7 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
   draft.categories ||= {}; draft.fields ||= {}; draft.links ||= []; draft.photos ||= []; draft.tags ||= [];
   let dirty = false;
   let busy = false;
+  let slugEdited = false; // the owner has typed in the address box in this session
   const parts = {};
   const everPublished = () => !!current.published;
   const isPublished = () => current.status === 'published';
@@ -75,7 +76,7 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
   // --- Basics ---
   function buildBasics() {
     const title = textInput({ id: 'item-title', maxlength: '160' }, draft.title, (v) => { draft.title = v; });
-    const slug = textInput({ id: 'item-slug', maxlength: '80', 'aria-describedby': 'item-slug-note', disabled: everPublished() }, draft.slug, (v) => { draft.slug = v; });
+    const slug = textInput({ id: 'item-slug', maxlength: '80', 'aria-describedby': 'item-slug-note', disabled: everPublished() }, draft.slug, (v) => { draft.slug = v; slugEdited = true; });
     parts.slug = slug;
     // Show the address as the server will take it: lowercase letters, numbers and single hyphens.
     slug.addEventListener('blur', () => {
@@ -347,10 +348,15 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
       getDesign: () => design,
       draft,
       fill: fillFromMatch,
-      onFilled: () => { markDirty(); render(); },
-      setError,
-      upload: async (file, credit) => (await upload(siteBase, file, { access: effective(), credit })).filename,
+      onFilled: (out) => {
+        // The address follows a title the lookup gave, until the item is published or the owner chose one.
+        if (out?.filled?.includes('Title') && !everPublished() && !slugEdited) draft.slug = slugify(draft.title);
+        markDirty(); render();
+      },
+      onCoverAdded: () => markDirty(),
+      upload: async (file, credit, alt) => (await upload(siteBase, file, { access: effective(), credit, alt })).filename,
       scanLabel: 'Choose a photo of a barcode',
+      pickClass: 'btn phone-pick',
       capture: null,
     });
     lookup = { kind, row };
@@ -404,7 +410,7 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
 
   async function onPublish(unpublish) {
     if (busy) return;
-    busy = true; setError('');
+    busy = true; setError(''); coverWarning = '';
     try {
       if (!unpublish && dirty) { setStatus('Saving…'); await save(); }
       setStatus(unpublish ? 'Unpublishing…' : 'Publishing…');
@@ -412,9 +418,10 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
       if (!result) { setStatus(''); return; }
       await reload();
       const done = unpublish ? 'Unpublished.' : 'Published.';
-      setStatus(result.status === 'saved'
+      const said = result.status === 'saved'
         ? 'Saved, not pushed. The site updates the next time it is pushed.'
-        : `${done}${result.url ? ` ${result.url}` : ''}`);
+        : `${done}${result.url ? ` ${result.url}` : ''}`;
+      setStatus(coverWarning ? `${said} ${coverWarning}` : said);
     } catch (err) {
       setStatus(''); setError(refusal(err));
     } finally { busy = false; }

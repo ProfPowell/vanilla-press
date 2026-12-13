@@ -141,3 +141,20 @@ export function guessPhoneName(userAgent = '') {
   if (/Android/.test(userAgent)) return 'Android phone';
   return 'Phone';
 }
+
+/**
+ * The form POST /media takes for one photo from the phone.
+ * @param {File} file
+ * @param {string} access
+ * @param {object} [credit] the source's credit, when the photo is a looked-up cover
+ * @param {string} [alt] the photo's alt text
+ * @returns {FormData}
+ */
+export function photoForm(file, access, credit, alt) {
+  const form = new FormData();
+  form.append('file', file, file.name || 'photo.jpg');
+  form.append('access', access);
+  if (credit) form.append('credit', JSON.stringify(credit));
+  if (alt) form.append('alt', alt);
+  return form;
+}

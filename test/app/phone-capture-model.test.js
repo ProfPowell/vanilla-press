@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  effectiveAccess, flattenChoices, parseRoute, routeHash, defaultTitle, fieldValue, fieldText, itemBody, findItems, guessPhoneName,
+  effectiveAccess, flattenChoices, parseRoute, routeHash, defaultTitle, fieldValue, fieldText, itemBody, findItems, guessPhoneName, photoForm,
 } from '../../app/phone/capture-model.js';
 
 describe('phone capture model', () => {
@@ -81,5 +81,17 @@ describe('phone capture model', () => {
     assert.equal(guessPhoneName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)'), 'iPhone');
     assert.equal(guessPhoneName('Mozilla/5.0 (Linux; Android 15)'), 'Android phone');
     assert.equal(guessPhoneName(''), 'Phone');
+  });
+
+  it('a photo form carries the access, the credit and the alt text when given', () => {
+    const file = new File(['x'], 'cover.jpg', { type: 'image/jpeg' });
+    const plain = photoForm(file, 'friends');
+    assert.equal(plain.get('access'), 'friends');
+    assert.equal(plain.get('credit'), null);
+    assert.equal(plain.get('alt'), null);
+    const cover = photoForm(file, 'public', { site: 'Open Library' }, 'Cover of The Hobbit');
+    assert.equal(cover.get('alt'), 'Cover of The Hobbit');
+    assert.deepEqual(JSON.parse(cover.get('credit')), { site: 'Open Library' });
+    assert.equal(cover.get('file').name, 'cover.jpg');
   });
 });

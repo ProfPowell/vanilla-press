@@ -62,7 +62,7 @@ function mount(over = {}) {
     fill: fillFromMatch,
     onFilled: () => {},
     setError: (m) => errors.push(m),
-    upload: async (file, credit) => { uploads.push({ file, credit }); return 'cover-saved.jpg'; },
+    upload: async (file, credit, alt) => { uploads.push({ file, credit, alt }); return 'cover-saved.jpg'; },
     ...over,
   });
   win.document.body.append(row.el);
@@ -101,7 +101,7 @@ describe('phone Look up row', () => {
   it('tapping fills only empty inputs; a typed Author survives; the fill line says what happened', async () => {
     mount();
     draft.fields.f_a = 'Typed Author';
-    responders[`POST ${BASE}`] = () => Response.json({ kind: 'search', matches: [hobbit], note: 'Showing the first 10.' });
+    responders[`POST ${BASE}`] = () => Response.json({ kind: 'search', matches: [{ ...hobbit, source: 'igdb' }], note: 'Showing the first 10.' });
     $('#lookup-text').value = 'hobbit';
     click($('#lookup-search'));
     await settle();
@@ -237,12 +237,66 @@ describe('phone Look up row', () => {
     assert.match(text($('#lookup')), /Choose a photo of a barcode/);
   });
 
-  it('an error response shows its text in the form error line', async () => {
+  it('an error response shows in the row itself, as an alert, and is cleared by the next lookup', async () => {
     mount();
+    const err = $('#lookup-error');
+    assert.equal(err.getAttribute('role'), 'alert');
+    assert.equal(err.hasAttribute('hidden'), true);
+    assert.equal($('#lookup-status').compareDocumentPosition(err) & 4, 4, 'next to the status, inside the row');
+    assert.ok($('#lookup').contains(err));
     responders[`POST ${BASE}`] = () => Response.json({ error: 'Couldn’t read a barcode in that photo. Try again.' }, { status: 400 });
     $('#lookup-text').value = 'x'; click($('#lookup-search')); await settle();
-    assert.equal(errors.at(-1), 'Couldn’t read a barcode in that photo. Try again.');
+    assert.equal(text(err), 'Couldn’t read a barcode in that photo. Try again.');
+    assert.equal(err.hasAttribute('hidden'), false);
+    assert.deepEqual(errors.filter(Boolean), [], 'not reported through the form error line');
     assert.equal(win.document.querySelectorAll('#lookup-results button').length, 0);
+    responders[`POST ${BASE}`] = () => Response.json({ kind: 'search', matches: [hobbit] });
+    click($('#lookup-search')); await settle();
+    assert.equal(text(err), '');
+    assert.equal(err.hasAttribute('hidden'), true);
+  });
+
+  it('a failed request, a failed scan and a failed drop all show in the row', async () => {
+    mount();
+    responders[`POST ${BASE}`] = () => { throw new Error('Network down'); };
+    $('#lookup-text').value = 'x'; click($('#lookup-search')); await settle();
+    assert.equal(text($('#lookup-error')), 'Network down');
+    const dropped = new win.Event('drop', { bubbles: true, cancelable: true });
+    dropped.dataTransfer = { files: [new File([new Uint8Array([9])], 'shot.jpg', { type: 'image/jpeg' })] };
+    $('#lookup-error').textContent = '';
+    $('#lookup').dispatchEvent(dropped); await settle();
+    assert.equal(text($('#lookup-error')), 'Network down');
+    assert.deepEqual(errors.filter(Boolean), []);
+  });
+
+  it('zero matches with a note shows only the note; without one, the nothing-found line', async () => {
+    mount();
+    responders[`POST ${BASE}`] = () => Response.json({ kind: 'code', matches: [], note: 'No book has that barcode; try the ISBN (it starts 978 or 979).' });
+    $('#lookup-text').value = '045496830434'; click($('#lookup-search')); await settle();
+    assert.equal(text($('#lookup-note')), 'No book has that barcode; try the ISBN (it starts 978 or 979).');
+    assert.doesNotMatch(text($('#lookup-results')), /Nothing found/);
+    responders[`POST ${BASE}`] = () => Response.json({ kind: 'search', matches: [] });
+    click($('#lookup-search')); await settle();
+    assert.match(text($('#lookup-results')), /Nothing found\. Try the title/);
+    assert.equal(text($('#lookup-note')), '');
+  });
+
+  it('a stored cover gets the alt text "Cover of <title>" and the form is told', async () => {
+    let added = 0;
+    mount({ onCoverAdded: () => { added++; } });
+    responders[`POST ${BASE}`] = () => Response.json({ kind: 'search', matches: [hobbit] });
+    responders[`GET ${BASE}/cover/openlibrary/OL1M`] = cover;
+    $('#lookup-text').value = 'hobbit'; click($('#lookup-search')); await settle();
+    click($('#lookup-results button')); await settle();
+    $('#use-cover').checked = true;
+    await row.beforeSave();
+    assert.equal(uploads[0].alt, 'Cover of The Hobbit');
+    assert.equal(added, 1);
+  });
+
+  it('the photo button can take the Mac button class', () => {
+    mount({ pickClass: 'btn phone-pick' });
+    assert.equal($('#lookup label.phone-pick').getAttribute('class'), 'btn phone-pick');
   });
 
   it('an unpaired phone is handed to onUnpaired', async () => {

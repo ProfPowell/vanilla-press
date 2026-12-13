@@ -180,11 +180,17 @@ describe('phone addresses', () => {
   });
 });
 
+const lookedUp = [];
+const phoneLookup = {
+  async find(kind, input) { lookedUp.push({ kind, input }); return { matches: [{ source: 'igdb', id: '7', title: 'Zelda', line: 'NES', hasCover: true, fields: {}, lists: {}, credit: {} }] }; },
+  async cover(source, id) { return source === 'igdb' && id === '7' ? { bytes: new Uint8Array(PNG), type: 'image/png', credit: {} } : null; },
+};
+
 describe('phone capture end to end', () => {
   let root, app, siteId, catalogId, phonePort, cookie;
   const env = () => ({ VP_CONFIG_DIR: join(root, 'config') });
   const start = () => startApp({
-    port: 0, env: env(), git: fakeGit,
+    port: 0, env: env(), git: fakeGit, lookup: phoneLookup,
     phone: { host: '127.0.0.1', addresses: (port) => [`http://127.0.0.1:${port}`] },
   });
   const mac = async (path, { method = 'GET', body } = {}) => {
@@ -307,6 +313,30 @@ describe('phone capture end to end', () => {
     const items = await phoneJson(`/phone/api/sites/${siteId}/catalogs/${catalogId}/items`);
     assert.equal(items.data.items.length, 1);
     assert.deepEqual(items.data.tags.map((t) => t.tag ?? t), ['nes']);
+  });
+
+  it('a phone looks something up by typing or by a barcode photo, and fetches a cover; nothing else of the kind', async () => {
+    const base = `/phone/api/sites/${siteId}/catalogs/${catalogId}`;
+    const typed = await phoneJson(`${base}/lookup`, { method: 'POST', body: { query: 'zelda' } });
+    assert.equal(typed.status, 200, typed.text);
+    assert.equal(typed.data.matches[0].title, 'Zelda');
+    const boundary = '----phonelk';
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="code.png"\r\nContent-Type: image/png\r\n\r\n`),
+      PNG, Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const photo = await raw(phonePort, `${base}/lookup`, {
+      method: 'POST', body: form,
+      headers: { origin: `http://127.0.0.1:${phonePort}`, cookie, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    });
+    assert.equal(photo.status, 200, photo.text);
+    const sent = lookedUp.at(-1).input.image;
+    assert.ok(sent instanceof Uint8Array && Buffer.from(sent).equals(PNG), 'the photo arrives intact');
+    const cover = await raw(phonePort, `${base}/lookup/cover/igdb/7`, { headers: { cookie } });
+    assert.equal(cover.status, 200);
+    assert.equal(cover.headers['content-type'], 'image/png');
+    assert.equal((await phoneJson(`${base}/lookup/cover/igdb/forged`)).status, 410);
+    assert.equal((await phoneJson(`${base}/import`, { method: 'POST', body: { csv: 'a' } })).status, 404);
   });
 
   it('a phone cannot change who sees an item, its address, links or video', async () => {

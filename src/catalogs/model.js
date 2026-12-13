@@ -161,6 +161,7 @@ export function validateDesign(design) {
     if (!Array.isArray(g.agencies)) errors.push('Grading needs an agencies array');
   }
   if (design.sort != null && !Array.isArray(design.sort)) errors.push('Sort must be an array');
+  if (design.lookup != null && !['books', 'games', 'off'].includes(design.lookup)) errors.push('Look up items as must be Books, Games or Off');
   return errors;
 }
 

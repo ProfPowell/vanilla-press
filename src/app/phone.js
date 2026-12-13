@@ -211,6 +211,8 @@ const PHONE_ROUTES = [
   ['POST', /^\/catalogs\/[^/]+\/items$/],
   ['PUT', /^\/catalogs\/[^/]+\/items\/[^/]+$/],
   ['POST', /^\/catalogs\/[^/]+\/choices$/],
+  ['POST', /^\/catalogs\/[^/]+\/lookup$/],
+  ['GET', /^\/catalogs\/[^/]+\/lookup\/cover\/[^/]+\/[^/]+$/],
   ['POST', /^\/media$/],
 ];
 

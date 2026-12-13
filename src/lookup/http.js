@@ -21,10 +21,15 @@ export const USER_AGENT = `VanillaPress/${version}`;
 
 /** An error whose message is safe to show the owner as it is. */
 export class LookupError extends Error {
-  /** @param {string} message @param {number} [status] the HTTP status, when the source answered with one */
-  constructor(message, status) {
+  /**
+   * @param {string} message
+   * @param {number} [status] the HTTP status, when the source answered with one
+   * @param {'input'|'source'} [kind] 'input': what the owner gave can't be used; 'source': an outside source failed
+   */
+  constructor(message, status, kind = 'source') {
     super(message);
     this.name = 'LookupError';
+    this.kind = kind;
     if (status !== undefined) this.status = status;
   }
 }

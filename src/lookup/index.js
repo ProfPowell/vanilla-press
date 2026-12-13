@@ -85,14 +85,14 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
   async function find(kind, { query, image } = {}) {
     const hasQuery = typeof query === 'string' && query.trim() !== '';
     const hasImage = image instanceof Uint8Array && image.length > 0;
-    if (hasQuery === hasImage) throw new LookupError(NEEDS_INPUT);
+    if (hasQuery === hasImage) throw new LookupError(NEEDS_INPUT, undefined, 'input');
     let text = query;
     if (hasImage) {
       text = await readBarcode(image);
-      if (!text) throw new LookupError(NO_BARCODE);
+      if (!text) throw new LookupError(NO_BARCODE, undefined, 'input');
     }
     const c = classifyQuery(text);
-    if (c.kind === 'bad') throw new LookupError(c.message);
+    if (c.kind === 'bad') throw new LookupError(c.message, undefined, 'input');
     const norm = (c.kind === 'isbn' ? c.isbn13 : c.kind === 'upc' ? c.code : c.text).toLowerCase().replace(/\s+/g, ' ').trim();
     const key = `${kind}|${credentials() ? 'k' : '-'}|${c.kind}|${norm}`;
     sweep();

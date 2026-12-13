@@ -26,6 +26,10 @@ import {
   listItems, getItem, createItem, updateItem, deleteItem, usedTags, everPublished,
 } from '../store/catalogs.js';
 import { accessRank, higherAccess } from '../access/levels.js';
+import { parseMultipart } from '../server/api.js';
+import { lookupKind } from '../catalogs/lookup-fill.js';
+import { LookupError } from '../lookup/http.js';
+import { MAX_BYTES } from '../media/limits.js';
 import { parseCsv, toCsv } from '../catalogs/csv.js';
 import { csvColumns, exportRows, autoMapping, planImport, addChoicePaths } from '../catalogs/csv-items.js';
 
@@ -100,11 +104,12 @@ function removals(oldDesign, newDesign) {
  * @param {{
  *   db: import('better-sqlite3').Database,
  *   ws?: import('../workspace/workspace.js').Workspace,
+ *   lookup?: ReturnType<typeof import('../lookup/index.js').createLookup>,
  *   publishing?: { run: (fn: Function) => Promise<any>, deps: () => Object, onBuilt?: () => void },
  * }} context - publishing: how the publish routes take the site's write lock (`run`) and
  *   the publishCatalog deps; without it (or ws) the publish routes are not mounted
  */
-export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing = null }) {
+export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing = null, lookup = null }) {
   const body = (req) => (isObj(req.body) ? req.body : {});
 
   const handle = (fn) => async (req, res) => {
@@ -421,6 +426,69 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
       return done;
     })();
     sendJson(res, 200, result);
+  }));
+
+  // --- Look up a book or game (by typing or a barcode photo); nothing is written ---
+
+  const NO_LOOKUP = 'This collection has no lookup. Choose Books or Games in its design.';
+  const LOOKUP_UNAVAILABLE = 'Lookups are not available.';
+  const MAX_QUERY = 200;
+
+  /** A LookupError as a response: the owner's input is a 400, an outside source failing a 502. */
+  const lookupFailure = (err) => {
+    if (!(err instanceof LookupError)) throw err;
+    throw new HttpError(err.kind === 'input' ? 400 : 502, err.message);
+  };
+
+  router.add('POST', `${prefix}/catalogs/:id/lookup`, handle(async (req, res) => {
+    if (!lookup) throw new HttpError(503, LOOKUP_UNAVAILABLE);
+    const catalog = need(req.params.id);
+    const kind = lookupKind(catalog);
+    if (!kind) throw new HttpError(409, NO_LOOKUP);
+    const contentType = String(req.headers['content-type'] || '');
+    let input;
+    if (contentType.toLowerCase().startsWith('multipart/form-data')) {
+      let parsed;
+      try {
+        parsed = await parseMultipart(req, contentType, { limit: MAX_BYTES + 1_048_576 });
+      } catch (err) {
+        if (err.status === 413) throw new HttpError(413, 'That photo is too big (25 MB at most).');
+        throw new HttpError(400, 'That photo could not be read.');
+      }
+      if (!parsed.file || parsed.file.data.length === 0) throw new HttpError(400, 'Choose a photo of a barcode.');
+      if (parsed.file.data.length > MAX_BYTES) throw new HttpError(413, 'That photo is too big (25 MB at most).');
+      input = { image: new Uint8Array(parsed.file.data) };
+    } else {
+      const { query } = body(req);
+      if (typeof query !== 'string') throw new HttpError(400, 'Type an ISBN, barcode or title.');
+      if (query.length > MAX_QUERY) throw new HttpError(400, `Search for something shorter (${MAX_QUERY} characters at most)`);
+      input = { query };
+    }
+    try {
+      const found = await lookup.find(kind, input);
+      sendJson(res, 200, { kind, ...found });
+    } catch (err) { lookupFailure(err); }
+  }));
+
+  router.add('GET', `${prefix}/catalogs/:id/lookup/cover/:source/:matchId`, handle(async (req, res) => {
+    if (!lookup) throw new HttpError(503, LOOKUP_UNAVAILABLE);
+    const catalog = need(req.params.id);
+    if (!lookupKind(catalog)) throw new HttpError(409, NO_LOOKUP);
+    let cover;
+    try {
+      cover = await lookup.cover(req.params.source, req.params.matchId);
+    } catch (err) { lookupFailure(err); }
+    if (!cover) throw new HttpError(410, 'Look it up again; that result has expired.');
+    const bytes = Buffer.from(cover.bytes);
+    res.writeHead(200, {
+      'Content-Type': cover.type,
+      'Content-Length': bytes.length,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': 'sandbox',
+      'Cache-Control': 'private, max-age=1800',
+      'X-Cover-Credit': encodeURIComponent(JSON.stringify(cover.credit ?? null)),
+    });
+    res.end(bytes);
   }));
 
   if (!ws || !publishing) return;

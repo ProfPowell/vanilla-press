@@ -144,3 +144,9 @@ test('validateItem', () => {
   assert.ok(validateItem({ ...ok, grade: { agency: 'pcgs', value: '1' } }, { ...d, grading: null }).length);
   assert.ok(validateItem({ title: '' }, d).length);
 });
+
+test('validateDesign: the lookup key is books, games, off or absent', () => {
+  const base = { fields: [], lists: [] };
+  for (const lookup of ['books', 'games', 'off', undefined]) assert.deepEqual(validateDesign({ ...base, lookup }), []);
+  assert.deepEqual(validateDesign({ ...base, lookup: 'music' }), ['Look up items as must be Books, Games or Off']);
+});

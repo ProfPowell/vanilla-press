@@ -29,6 +29,7 @@ import { mountSocialRoutes } from './social-routes.js';
 import { mountCatalogRoutes } from './catalog-routes.js';
 import { mountServiceRoutes } from './service-routes.js';
 import { createImageSearch } from '../services/image-search.js';
+import { createLookup } from '../lookup/index.js';
 import { clearTmp } from '../programs/import.js';
 import { createLivePrograms } from '../programs/usage.js';
 import { findSiteVb } from '../themes/site-vb.js';
@@ -83,6 +84,8 @@ const STATIC_MOUNTS = [
   { prefix: '/assets/image-editor/', dir: join(ROOT, 'node_modules', '@profpowell', 'image-editor', 'dist') },
 ];
 
+// A lookup writes nothing and can take seconds: it never waits for (or holds up) the write lock.
+const CATALOG_LOOKUP_PATH = /^\/catalogs\/[^/]+\/lookup$/;
 /** Actions with their own queue (they take the write lock inside the backup queue). */
 const CATALOG_ACTION_PATH = /^\/catalogs\/[^/]+(\/items\/[^/]+)?\/(publish|unpublish|publish-drafts)$/;
 const ACTION_PATH = /\/documents\/[^/]+\/(publish|update|unpublish)$/;
@@ -102,7 +105,7 @@ export function isQueuedWrite(method, pathname) {
   if (rest === '/sync') return true;
   if (rest === '/media' || rest.startsWith('/media/')) return true;
   // Collection publish routes take the lock themselves, like the documents' publish actions.
-  if (rest === '/catalogs' || rest.startsWith('/catalogs/')) return !CATALOG_ACTION_PATH.test(rest);
+  if (rest === '/catalogs' || rest.startsWith('/catalogs/')) return !CATALOG_ACTION_PATH.test(rest) && !CATALOG_LOOKUP_PATH.test(rest);
   return (rest === '/documents' || rest.startsWith('/documents/')) && !ACTION_PATH.test(rest);
 }
 
@@ -129,6 +132,7 @@ function createLock() {
  *   cookSocial?: object|(() => Promise<object|null>),
  *   marked?: object|((siteDir: string) => Promise<object|null>),
  *   components?: { catalog?: Object[], vpRoot?: string },
+ *   lookup?: { find: Function, cover: Function },
  *   phone?: { host?: string, port?: number, addresses?: (port: number) => string[] },
  * }} [options] - git and siteProcess override the real functions one by one (for tests);
  *   backup injects the draft-backup timers; fetch is used by the live check;
@@ -149,6 +153,7 @@ export async function startApp({
   cookSocial = undefined,
   marked = undefined,
   components: { catalog = CATALOG, vpRoot = ROOT } = {},
+  lookup: lookupGiven = null,
   phone: { host: phoneHost = '0.0.0.0', port: phonePortGiven = null, addresses: phoneAddressesOf = phoneAddresses } = {},
 } = {}) {
   // Looked up on each use, so a caller can swap a function after start (tests do).
@@ -156,6 +161,8 @@ export async function startApp({
   const siteProcess = new Proxy({}, { get: (_, key) => siteProcessOverrides[key] ?? defaultSiteProcess[key] });
   // One web image search for the app: its cache is what imports and the image proxy read from.
   const imageSearch = createImageSearch({ env, fetch: fetchImpl });
+  // One lookup for the app (books and games): its 30 minute memory is what the cover route reads from.
+  const lookup = lookupGiven ?? createLookup({ env, fetch: fetchImpl });
   /** Open sites, cached for the life of the server: id -> { db, router, ws, backup, writes } */
   const open = new Map();
 
@@ -274,7 +281,7 @@ export async function startApp({
         site, ws, db, backup, writes, deps: git, fetch: fetchImpl, cookSocial, marked,
       });
       mountCatalogRoutes(router, prefix, {
-        db, ws,
+        db, ws, lookup,
         // Collection Publish/Unpublish take the write lock inside the backup queue, as a post's do.
         publishing: {
           run: (fn) => backup.exclusive(() => writes(fn)),

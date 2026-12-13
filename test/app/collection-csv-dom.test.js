@@ -106,7 +106,7 @@ describe('Import', () => {
     assert.equal($('#import-map-0').value, 'title');
     assert.equal($('#import-map-1').value, '');
     assert.match(text($('#import-columns')), /New · Old/);
-    assert.match(text($('#import-summary')), /1 new item \(as drafts\); 1 item updated, 1 of them published; 2 items unchanged; 1 row with problems, skipped/);
+    assert.match(text($('#import-summary')), /1 new item \(as a draft\); 1 item updated, 1 of them published; 2 items unchanged; 1 row with problems, skipped/);
     assert.match(text($('.csv-new-choices')), /Denomination: 5¢ > Buffalo/);
     assert.match(text($('#import-errors')), /Row 4, “Bad”: Price paid/);
     assert.equal($('#import-go').textContent, 'Import 2 items');

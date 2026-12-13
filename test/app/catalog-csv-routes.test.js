@@ -80,6 +80,9 @@ describe('collection CSV routes', () => {
     assert.deepEqual(data.plan.counts, { create: 2, update: 0, same: 0, error: 1 });
     assert.deepEqual(data.plan.newChoices.map((c) => c.path.join(' > ')), ['25¢ > Brand new']);
     assert.equal((await api(`/catalogs/${cat.id}/items`)).data.items.length, 0);
+    const guessed = await api(`/catalogs/${cat.id}/import/preview`, { method: 'POST', body: { csv, mapping: null } });
+    assert.equal(guessed.status, 200, 'mapping null (as the page sends first) means guess');
+    assert.deepEqual(guessed.data.mapping, data.mapping);
 
     const unclosed = await api(`/catalogs/${cat.id}/import/preview`, { method: 'POST', body: { csv: 'a\n"b' } });
     assert.equal(unclosed.status, 400);

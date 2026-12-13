@@ -12,7 +12,7 @@ const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const backButton = (onClose) => {
-  const b = h('button', { type: 'button', 'data-role': 'back', class: 'collection-back' }, '← Back to items');
+  const b = h('button', { type: 'button', 'data-role': 'back', class: 'btn-quiet' }, '← Back to items');
   b.addEventListener('click', onClose);
   return b;
 };
@@ -76,7 +76,9 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
 
   const file = h('input', { type: 'file', id: 'import-file', accept: '.csv,text/csv,.tsv,.txt,text/tab-separated-values' });
   const error = h('p', { class: 'error', role: 'alert', id: 'import-error', hidden: true });
-  const status = h('p', { class: 'status', role: 'status', id: 'import-status' });
+  // An empty status line still draws the app's status dot: it says something or it hides.
+  const statusLine = h('p', { class: 'status', role: 'status', id: 'import-status', hidden: true });
+  const setStatus = (text) => { statusLine.textContent = text; statusLine.hidden = !text; };
   const columnsPart = h('div', { id: 'import-columns' });
   const planPart = h('div', { id: 'import-plan' });
   const createChoices = h('input', { type: 'checkbox', id: 'import-new-choices', checked: true });
@@ -90,18 +92,18 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
   async function refresh() {
     const mine = ++latest;
     setError('');
-    status.textContent = 'Reading the file…';
+    setStatus('Reading the file…');
     try {
       const data = await api(`${base}/import/preview`, { method: 'POST', body: { csv, mapping, createChoices: createChoices.checked } });
       if (mine !== latest) return;
       preview = data;
       mapping = data.mapping;
-      status.textContent = '';
+      setStatus('');
       drawColumns();
       drawPlan();
     } catch (err) {
       if (mine !== latest) return;
-      status.textContent = '';
+      setStatus('');
       preview = null;
       columnsPart.replaceChildren();
       planPart.replaceChildren();
@@ -144,7 +146,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
       const { create, update, same, error: bad } = plan.counts;
       const published = plan.rows.filter((r) => r.action === 'update' && r.published).length;
       out.push(h('p', { id: 'import-summary' }, [
-        create && `${plural(create, 'new item')} (as drafts)`,
+        create && `${plural(create, 'new item')} (as ${create === 1 ? 'a draft' : 'drafts'})`,
         update && `${plural(update, 'item')} updated${published ? `, ${published} of them published` : ''}`,
         same && `${plural(same, 'item')} unchanged`,
         bad && `${plural(bad, 'row')} with problems, skipped`,
@@ -183,6 +185,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
     button.disabled = true;
     setError('');
     const note = after.querySelector('#import-publish-status');
+    note.hidden = false;
     note.textContent = 'Publishing…';
     try {
       let result;
@@ -216,11 +219,11 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
     go.disabled = true;
     file.disabled = true;
     setError('');
-    status.textContent = 'Importing…';
+    setStatus('Importing…');
     try {
       const done = await api(`${base}/import`, { method: 'POST', body: { csv, mapping, createChoices: createChoices.checked } });
       changed = true;
-      status.textContent = '';
+      setStatus('');
       columnsPart.replaceChildren();
       planPart.replaceChildren();
       actions.hidden = true;
@@ -238,12 +241,12 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
         const publish = h('button', { type: 'button', id: 'import-publish' }, `Publish ${plural(n, 'changed item')}`);
         publish.addEventListener('click', () => publishChanged(done.publishedUpdated, publish));
         extra.push(h('p', {}, `${plural(n, 'published item')} changed. The site shows the changes once ${n === 1 ? 'it is' : 'they are'} published again.`),
-          h('div', { class: 'design-add' }, publish), h('p', { class: 'status', role: 'status', id: 'import-publish-status' }));
+          h('div', { class: 'design-add' }, publish), h('p', { class: 'status', role: 'status', id: 'import-publish-status', hidden: true }));
       }
       after.replaceChildren(h('p', { id: 'import-result' }, `Imported: ${parts.join(', ') || 'nothing changed'}.`), ...extra, h('div', { class: 'design-add' }, back));
       back.focus();
     } catch (err) {
-      status.textContent = '';
+      setStatus('');
       setError(err.data?.problems?.join(' ') || err.message);
       go.disabled = false;
       file.disabled = false;
@@ -270,5 +273,5 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
     h('h2', {}, 'Import from a CSV file'),
     h('p', { class: 'detail-hint' }, 'A row with an ID (as an export writes) updates that item; a row without one becomes a new draft. Only the columns in the file change, and an empty cell clears its value. Categories are paths like “5¢ > Buffalo”, several separated by “;”. Add photos afterwards.'),
     h('p', {}, h('label', { for: 'import-file' }, 'CSV file '), file),
-    error, status, columnsPart, planPart, actions, after);
+    error, statusLine, columnsPart, planPart, actions, after);
 }

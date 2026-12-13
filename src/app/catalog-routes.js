@@ -363,11 +363,11 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     let rows;
     try { rows = parseCsv(csv); } catch (err) { throw new HttpError(400, `This file can’t be read as CSV: ${err.message}`); }
     if (rows.length - 1 > MAX_CSV_ROWS) throw new HttpError(413, `This file has ${rows.length - 1} rows; import ${MAX_CSV_ROWS} at most at a time.`);
-    if (mapping !== undefined && !(Array.isArray(mapping) && mapping.every((k) => k === null || typeof k === 'string'))) {
+    if (mapping != null && !(Array.isArray(mapping) && mapping.every((k) => k === null || typeof k === 'string'))) {
       throw new HttpError(400, 'mapping must be a list of column keys or null');
     }
     const columns = csvColumns(design, AGENCIES);
-    const map = mapping ?? autoMapping(rows[0] ?? [], columns);
+    const map = mapping ?? autoMapping(rows[0] ?? [], columns); // none given (or null): guess from the headers
     const plan = (d) => planImport({ design: d, items: listItems(db, catalog.id), agencies: AGENCIES, rows, mapping: map, createChoices: createChoices !== false });
     return { rows, columns, mapping: map, plan: plan(design), replan: plan };
   };

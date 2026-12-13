@@ -89,7 +89,7 @@ test('autoMapping matches headers by name, ignoring case and punctuation, with a
 test('a row without an ID is a new draft; values are parsed by type', () => {
   const p = plan([
     ['Title', 'Year', 'Paid', 'Acquired', 'Complete', 'Region', 'Denomination', 'Tags', 'Rating', 'Who can see it'],
-    ['Wheat cent', '1,909', '$1,200.50', '3/7/2021', 'Y', 'pal', '1¢ > lincoln > wheat', 'cent; wheat, cent', '5', 'friends'],
+    ['Wheat cent', '1,909', '$1,200.50', '3/7/2021', 'Y', 'pal', '1¢ > lincoln > wheat', 'cent, wheat, cent', '5', 'friends'],
   ]);
   const r = p.rows[0];
   assert.equal(r.action, 'create', JSON.stringify(r.errors));
@@ -209,4 +209,83 @@ test('links and video: one link per line or separated by semicolons, http(s) onl
   assert.equal(p.rows[0].values.video, 'https://youtu.be/x');
   const bad = plan([['ID', 'Links'], ['item_a', 'Shop | javascript:alert(1)']]);
   assert.equal(bad.rows[0].action, 'error');
+});
+
+test('a category cell with no names in it never stores an empty id, and keeps what the item had', () => {
+  const p = plan([['ID', 'Denomination'], ['item_a', ' > ']]);
+  assert.notEqual(p.rows[0].action, 'error');
+  assert.equal('categories' in p.rows[0].values, false);
+  assert.match(p.rows[0].warnings.join(' '), /Denomination/);
+});
+
+test('without new categories, a cell where nothing matches keeps the item\u2019s categories', () => {
+  const columns = csvColumns(coins(), AGENCIES);
+  const rows = [['ID', 'Denomination'], ['item_a', '5¢ > Bufalo']];
+  const p = planImport({ ...ctx(), rows, mapping: autoMapping(rows[0], columns), createChoices: false });
+  assert.equal(p.rows[0].action, 'same');
+  assert.match(p.rows[0].warnings.join(' '), /Bufalo/);
+});
+
+test('a single name finds its choice anywhere in the list when only one has it', () => {
+  const p = plan([['Title', 'Denomination'], ['A', 'buffalo']]);
+  assert.deepEqual(p.rows[0].values.categories, { l_den: ['c_buf'] });
+  assert.deepEqual(p.newChoices, []);
+});
+
+test('rows with problems add no new categories', () => {
+  const p = plan([['Title', 'Denomination', 'Year'], ['A', '10¢ > Mercury', 'nineteen']]);
+  assert.equal(p.rows[0].action, 'error');
+  assert.deepEqual(p.newChoices, []);
+});
+
+test('dates: a column with a day over 12 first is read day/month; all-ambiguous is month/day with a note', () => {
+  const dm = plan([['Title', 'Acquired'], ['A', '01/05/2024'], ['B', '13/05/2024']]);
+  assert.equal(dm.rows[0].values.fields.f_when, '2024-05-01');
+  assert.equal(dm.rows[1].values.fields.f_when, '2024-05-13');
+  assert.match(dm.notes.join(' '), /day\/month/);
+  const md = plan([['Title', 'Acquired'], ['A', '03/07/2021']]);
+  assert.equal(md.rows[0].values.fields.f_when, '2021-03-07');
+  assert.match(md.notes.join(' '), /month\/day/);
+});
+
+test('numbers: a decimal comma is read as one, a thousands comma as that', () => {
+  const p = plan([['Title', 'Year', 'Paid'], ['A', '1,909', '12,50'], ['B', '', '1,5']]);
+  assert.equal(p.rows[0].values.fields.f_year, 1909);
+  assert.equal(p.rows[0].values.fields.f_paid, 12.5);
+  assert.equal(p.rows[1].values.fields.f_paid, 1.5);
+});
+
+test('round trip keeps links with ";" in a label, a label with no address, a video without a scheme, and padded text', () => {
+  const it = item({
+    links: [{ label: 'Shop; eBay', url: 'https://ebay.example/x' }, { label: 'Todo', url: '' }],
+    video: 'youtu.be/abc', fields: { ...item().fields, f_note: '  007' },
+  });
+  const columns = csvColumns(coins(), AGENCIES);
+  const rows = exportRows({ design: coins(), items: [it], agencies: AGENCIES, keys: columns.map((c) => c.key) });
+  const p = planImport({ design: coins(), items: [it], agencies: AGENCIES, rows, mapping: autoMapping(rows[0], columns) });
+  assert.equal(p.rows[0].action, 'same', JSON.stringify(p.rows[0]));
+});
+
+test('tags split on commas only, as in the editor', () => {
+  const p = plan([['Title', 'Tags'], ['A', 'a;b, c']]);
+  assert.deepEqual(p.rows[0].values.tags, ['a;b', 'c']);
+});
+
+test('a grade note without a grading company is a row error, not dropped', () => {
+  const p = plan([['Title', 'Grading company', 'Grade note'], ['A', '', 'cleaned']]);
+  assert.equal(p.rows[0].action, 'error');
+  assert.match(p.rows[0].errors.join(' '), /company/i);
+});
+
+test('row numbers are the file\u2019s lines when the rows carry them', () => {
+  const rows = [['Title', 'Year'], ['A', 'x']];
+  rows[1].line = 7;
+  const p = planImport({ ...ctx(), rows, mapping: ['title', 'field:f_year'] });
+  assert.equal(p.rows[0].row, 7);
+});
+
+test('a new row titled like an existing item is noted: re-importing without the ID column makes copies', () => {
+  const p = plan([['Title'], ['Buffalo nickel']]);
+  assert.equal(p.rows[0].action, 'create');
+  assert.match(p.rows[0].warnings.join(' '), /already/);
 });

@@ -44,3 +44,20 @@ test('round trip keeps every value', () => {
   const rows = [['id', 'Title', 'Categories'], ['item_1', 'Lincoln "Wheat", VDB', '1¢ > Lincoln; 5¢ > Buffalo'], ['item_2', 'line\r\nbreak', '']];
   assert.deepEqual(parseCsv(toCsv(rows)), rows.map((r) => r.map((c) => c.replace(/\r\n/g, '\n'))));
 });
+
+test('decodeCsvBytes: UTF-8 as it is; otherwise Windows Latin-1, said so', async () => {
+  const { decodeCsvBytes } = await import('../../src/catalogs/csv.js');
+  const utf8 = new TextEncoder().encode('5¢ café');
+  assert.deepEqual(decodeCsvBytes(utf8), { text: '5¢ café', encoding: 'utf-8' });
+  const latin = Uint8Array.from([0x35, 0xa2, 0x20, 0x63, 0x61, 0x66, 0xe9]); // "5¢ café" as Excel's plain CSV writes it
+  assert.deepEqual(decodeCsvBytes(latin), { text: '5¢ café', encoding: 'windows-1252' });
+});
+
+test('parseCsv: a semicolon-separated file (Excel in many European languages) is read by its semicolons', () => {
+  assert.deepEqual(parseCsv('Title;Paid\nBuffalo, nickel;12,50\n'), [['Title', 'Paid'], ['Buffalo, nickel', '12,50']]);
+});
+
+test('parseCsv: each row knows the line it starts on, past blank lines and line breaks in cells', () => {
+  const rows = parseCsv('a,b\n\n"x\ny",1\nz,2\n');
+  assert.deepEqual(rows.map((r) => r.line), [1, 3, 5]);
+});

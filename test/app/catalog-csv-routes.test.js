@@ -88,6 +88,9 @@ describe('collection CSV routes', () => {
     assert.equal(unclosed.status, 400);
     assert.match(unclosed.data.error, /line 2/);
     assert.equal((await api(`/catalogs/${cat.id}/import/preview`, { method: 'POST', body: {} })).status, 400);
+    const garbled = await api(`/catalogs/${cat.id}/import/preview`, { method: 'POST', body: { csv: 'Title,Denomination\r\nA,5\uFFFD > Buffalo\r\n' } });
+    assert.equal(garbled.status, 400);
+    assert.match(garbled.data.error, /CSV UTF-8/);
   });
 
   it('import: creates drafts, adds new categories, updates by ID, skips rows with problems', async () => {

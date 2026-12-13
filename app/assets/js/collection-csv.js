@@ -6,6 +6,7 @@
  */
 import { api, h } from './app-api.js';
 import { csvColumns } from '../../../src/catalogs/csv-items.js';
+import { decodeCsvBytes } from '../../../src/catalogs/csv.js';
 
 const LEVEL = { public: '', friends: ' (friends)', private: ' (private)' };
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
@@ -69,7 +70,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
   const base = `/api/sites/${encodeURIComponent(siteId)}/catalogs/${encodeURIComponent(catalog.id)}`;
   let csv = null;
   let mapping = null;
-  let preview = null;
+  let preview = null; // the shown preview, with `request`: exactly what Import sends
   let latest = 0;
   let busy = false;
   let changed = false;
@@ -87,16 +88,32 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
   const cancel = h('button', { type: 'button', id: 'import-cancel' }, 'Cancel');
   const actions = h('div', { class: 'design-add', hidden: true }, go, cancel);
   const after = h('div', { id: 'import-done' });
+  const encodingNote = h('p', { class: 'detail-hint', id: 'import-encoding', hidden: true });
+  /** While an import runs nothing that would change what it imports can be touched. */
+  const lockInputs = (on) => {
+    file.disabled = on;
+    createChoices.disabled = on;
+    for (const select of columnsPart.querySelectorAll('select')) select.disabled = on;
+  };
+  const clearPreview = () => {
+    preview = null;
+    columnsPart.replaceChildren();
+    planPart.replaceChildren();
+    actions.hidden = true;
+  };
   const setError = (m) => { error.textContent = m || ''; error.hidden = !m; };
 
   async function refresh() {
+    if (busy || csv == null) return;
     const mine = ++latest;
+    const request = { csv, mapping, createChoices: createChoices.checked };
+    go.disabled = true; // until this preview is shown, Import would apply something not seen
     setError('');
     setStatus('Reading the file…');
     try {
-      const data = await api(`${base}/import/preview`, { method: 'POST', body: { csv, mapping, createChoices: createChoices.checked } });
+      const data = await api(`${base}/import/preview`, { method: 'POST', body: request });
       if (mine !== latest) return;
-      preview = data;
+      preview = { ...data, request: { ...request, mapping: data.mapping } };
       mapping = data.mapping;
       setStatus('');
       drawColumns();
@@ -104,10 +121,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
     } catch (err) {
       if (mine !== latest) return;
       setStatus('');
-      preview = null;
-      columnsPart.replaceChildren();
-      planPart.replaceChildren();
-      actions.hidden = true;
+      clearPreview();
       setError(err.message);
     }
   }
@@ -120,6 +134,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
         h('option', { value: '', selected: mapping[i] == null }, 'Don’t import'),
         ...columns.map((c) => h('option', { value: c.key, selected: mapping[i] === c.key }, `${c.header}${LEVEL[c.level] ?? ''}`)));
       select.addEventListener('change', () => {
+        if (busy) return;
         mapping = mapping.map((k, j) => (j === i ? select.value || null : k));
         refresh();
       });
@@ -140,6 +155,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
   function drawPlan() {
     const { plan } = preview;
     const out = [h('h3', {}, 'What will happen')];
+    if (plan.notes?.length) out.push(h('ul', { class: 'detail-hint', id: 'import-notes' }, ...plan.notes.map((n) => h('li', {}, n))));
     if (plan.problems.length) {
       out.push(h('ul', { class: 'error', id: 'import-problems' }, ...plan.problems.map((p) => h('li', {}, p))));
     } else {
@@ -214,19 +230,20 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
   }
 
   async function doImport() {
-    if (busy || !preview) return;
+    if (busy || !preview || go.disabled) return;
     busy = true;
+    latest++; // a preview still on its way is stale now
     go.disabled = true;
-    file.disabled = true;
+    lockInputs(true);
     setError('');
     setStatus('Importing…');
     try {
-      const done = await api(`${base}/import`, { method: 'POST', body: { csv, mapping, createChoices: createChoices.checked } });
+      const done = await api(`${base}/import`, { method: 'POST', body: preview.request });
       changed = true;
       setStatus('');
-      columnsPart.replaceChildren();
-      planPart.replaceChildren();
-      actions.hidden = true;
+      clearPreview();
+      csv = null; // a second Import needs a file chosen again
+      lockInputs(false);
       const parts = [
         done.created && `${plural(done.created, 'new draft')}`,
         done.updated && `${plural(done.updated, 'item')} updated`,
@@ -249,7 +266,7 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
       setStatus('');
       setError(err.data?.problems?.join(' ') || err.message);
       go.disabled = false;
-      file.disabled = false;
+      lockInputs(false);
     } finally {
       busy = false;
     }
@@ -258,9 +275,19 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
   file.addEventListener('change', async () => {
     const chosen = file.files?.[0];
     if (!chosen) return;
-    if (chosen.size > MAX_FILE_BYTES) { setError('This file is too big to import (10 MB at most).'); return; }
-    csv = await chosen.text();
+    csv = null;
     mapping = null;
+    latest++;
+    clearPreview();
+    encodingNote.hidden = true;
+    if (chosen.size > MAX_FILE_BYTES) { setError('This file is too big to import (10 MB at most).'); return; }
+    // Excel's plain "CSV" is not UTF-8: read it as Windows Latin-1 rather than lose ¢ and accents.
+    const { text, encoding } = decodeCsvBytes(new Uint8Array(await chosen.arrayBuffer()));
+    csv = text;
+    if (encoding !== 'utf-8') {
+      encodingNote.textContent = 'This file isn\u2019t saved as UTF-8, so it was read as Windows Latin-1. Check that ¢ and accents look right in the first values below; if not, save it as \u201cCSV UTF-8\u201d and choose it again.';
+      encodingNote.hidden = false;
+    }
     after.replaceChildren();
     await refresh();
   });
@@ -273,5 +300,5 @@ export function createImportView({ siteId, catalog, confirm, onClose }) {
     h('h2', {}, 'Import from a CSV file'),
     h('p', { class: 'detail-hint' }, 'A row with an ID (as an export writes) updates that item; a row without one becomes a new draft. Only the columns in the file change, and an empty cell clears its value. Categories are paths like “5¢ > Buffalo”, several separated by “;”. Add photos afterwards.'),
     h('p', {}, h('label', { for: 'import-file' }, 'CSV file '), file),
-    error, statusLine, columnsPart, planPart, actions, after);
+    encodingNote, error, statusLine, columnsPart, planPart, actions, after);
 }

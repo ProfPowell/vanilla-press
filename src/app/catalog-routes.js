@@ -360,6 +360,8 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     const { csv, mapping, createChoices } = body(req);
     if (typeof csv !== 'string' || !csv.trim()) throw new HttpError(400, 'Choose a CSV file to import.');
     if (csv.length > MAX_CSV_CHARS) throw new HttpError(413, 'This file is too big to import (10 MB at most).');
+    // U+FFFD: text that was not decoded right (a page reads non-UTF-8 itself; this is the backstop).
+    if (csv.includes('\uFFFD')) throw new HttpError(400, 'Some characters in this file can\u2019t be read. Save it as \u201cCSV UTF-8\u201d and choose it again.');
     let rows;
     try { rows = parseCsv(csv); } catch (err) { throw new HttpError(400, `This file can’t be read as CSV: ${err.message}`); }
     if (rows.length - 1 > MAX_CSV_ROWS) throw new HttpError(413, `This file has ${rows.length - 1} rows; import ${MAX_CSV_ROWS} at most at a time.`);

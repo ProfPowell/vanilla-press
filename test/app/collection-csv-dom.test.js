@@ -71,7 +71,8 @@ beforeEach(() => {
 /** Choose a "file": the view reads file.files[0].text(). */
 async function chooseFile(content) {
   const input = $('#import-file');
-  Object.defineProperty(input, 'files', { configurable: true, value: [{ size: content.length, text: async () => content }] });
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ size: bytes.length, arrayBuffer: async () => bytes.buffer }] });
   change(input);
   await settle();
 }
@@ -160,6 +161,45 @@ describe('Import', () => {
     assert.match(text($('#import-publish-status')), /Published/);
     click($('#import-back'));
     assert.equal(closed, true);
+  });
+});
+
+describe('Import safety', () => {
+  it('Import stays off while a new preview loads, and sends what the shown preview was built from', async () => {
+    let release;
+    responders[`POST ${base}/import/preview`] = (b) => (b.mapping
+      ? new Promise((resolve) => { release = () => resolve(Response.json(preview({ mapping: b.mapping }))); })
+      : Response.json(preview()));
+    responders[`POST ${base}/import`] = () => Response.json({ created: 1, updated: 0, same: 0, skipped: 0, choicesAdded: 0, publishedUpdated: [] });
+    container.append(createImportView({ siteId: 's1', catalog, confirm: async () => true, onClose() {} }));
+    await chooseFile('Title,Paid\nNew,1\n');
+    pick($('#import-map-1'), 'field:f_paid');
+    await settle();
+    assert.equal($('#import-go').disabled, true, 'a preview is on its way');
+    click($('#import-go'));
+    await settle();
+    assert.equal(calls.some((c) => c.path === `${base}/import`), false);
+    release();
+    await settle();
+    assert.equal($('#import-go').disabled, false);
+    click($('#import-go'));
+    await settle();
+    assert.deepEqual(calls.find((c) => c.path === `${base}/import`).body.mapping, ['title', 'field:f_paid']);
+  });
+
+  it('a file that is not UTF-8 is read as Windows Latin-1, with a note', async () => {
+    responders[`POST ${base}/import/preview`] = () => Response.json(preview());
+    container.append(createImportView({ siteId: 's1', catalog, confirm: async () => true, onClose() {} }));
+    await chooseFile(Uint8Array.from([0x54, 0x0a, 0x35, 0xa2, 0x0a])); // "T\n5¢\n" in Windows Latin-1
+    assert.equal(calls.at(-1).body.csv, 'T\n5¢\n');
+    assert.match(text($('#import-encoding')), /Windows Latin-1/);
+  });
+
+  it('date notes from the plan are shown', async () => {
+    responders[`POST ${base}/import/preview`] = () => Response.json(preview({ plan: plan({ notes: ['Dates in “Acquired” are read as day/month.'] }) }));
+    container.append(createImportView({ siteId: 's1', catalog, confirm: async () => true, onClose() {} }));
+    await chooseFile('Title\nA\n');
+    assert.match(text($('#import-notes')), /day\/month/);
   });
 });
 

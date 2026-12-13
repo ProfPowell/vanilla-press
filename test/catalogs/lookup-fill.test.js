@@ -105,3 +105,58 @@ test('lookupKind', () => {
   assert.equal(lookupKind({ template: 'retro-games', design: {} }), 'games');
   assert.equal(lookupKind(null), null);
 });
+
+const blank = () => ({ title: 'x', fields: {}, categories: {} });
+const gm = (lists, fields = {}) => ({ ...hobbit, fields, lists });
+
+test('a multi-platform match picks no System and lists the candidates', () => {
+  const d = designFromTemplate('retro-games');
+  const r = fillFromMatch(d, blank(), gm({ System: ['Game Boy Advance', 'NES', 'Nintendo Switch'] }));
+  assert.equal(r.draft.categories[lid(d, 'System')], undefined);
+  assert.deepEqual(r.filled, []);
+  assert.deepEqual(r.unsure, ['Game Boy Advance', 'NES']);
+  assert.deepEqual(r.notInLists, []);
+});
+
+test('two names for one platform pick it; none matching reports notInLists', () => {
+  const d = designFromTemplate('retro-games');
+  const r = fillFromMatch(d, blank(), gm({ System: ['Nintendo Entertainment System', 'NES'] }));
+  assert.deepEqual(r.draft.categories[lid(d, 'System')], [cid(d, 'System', 'NES')]);
+  assert.deepEqual(r.unsure, []);
+  const n = fillFromMatch(d, blank(), gm({ System: ['Nintendo Switch'] }));
+  assert.deepEqual(n.notInLists, ['Nintendo Switch']);
+  assert.deepEqual(n.unsure, []);
+});
+
+test('an ambiguous name alongside a match is still reported', () => {
+  const d = designFromTemplate('retro-games');
+  d.lists.find((l) => l.label === 'Genre').choices.push(
+    { id: 'c_a', label: 'Party', children: [] },
+  );
+  const sys = d.lists.find((l) => l.label === 'System');
+  sys.choices.push({ id: 'c_x', label: 'Other maker', children: [{ id: 'c_gb2', label: 'Game Boy', children: [] }] });
+  const r = fillFromMatch(d, blank(), gm({ System: ['NES', 'Game Boy'] }));
+  assert.equal(r.draft.categories[sys.id], undefined);
+  assert.deepEqual(r.unsure.sort(), ['Game Boy', 'NES']);
+  const g = d.lists.find((l) => l.label === 'Genre');
+  g.choices.push({ id: 'c_p', label: 'Puzzle', children: [{ id: 'c_p2', label: 'Dup', children: [] }] },
+    { id: 'c_q', label: 'Other', children: [{ id: 'c_q2', label: 'Dup', children: [] }] });
+  const r2 = fillFromMatch(d, blank(), gm({ Genre: ['Fighting', 'Dup'] }));
+  assert.deepEqual(r2.draft.categories[g.id], [cid(d, 'Genre', 'Fighting')]);
+  assert.deepEqual(r2.unsure, ['Dup']);
+});
+
+test('disambiguation is whole-word on strings only; numbers skip booleans and arrays', () => {
+  const d = designFromTemplate('retro-games');
+  const sys = d.lists.find((l) => l.label === 'System');
+  sys.choices.push({ id: 'c_x', label: 'Sega', children: [{ id: 'c_gb2', label: 'Game Boy', children: [] }] });
+  // 'Nintendo' only appears inside another word: not a match
+  const r = fillFromMatch(d, blank(), gm({ System: ['Game Boy'] }, { Publisher: 'Nintendos' }));
+  assert.deepEqual(r.unsure, ['Game Boy']);
+  const yr = fid(d, 'Year');
+  for (const bad of [true, [1990], '']) {
+    const x = fillFromMatch(d, blank(), gm({}, { Year: bad }));
+    assert.equal(x.draft.fields[yr], undefined);
+  }
+  assert.equal(fillFromMatch(d, blank(), gm({}, { Year: '1990' })).draft.fields[yr], 1990);
+});

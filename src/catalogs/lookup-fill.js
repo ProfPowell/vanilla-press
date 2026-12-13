@@ -89,6 +89,7 @@ function fieldValue(field, raw) {
   if (isEmpty(raw)) return undefined;
   switch (field.type) {
     case 'number': {
+      if (typeof raw !== 'number' && typeof raw !== 'string') return undefined;
       if (typeof raw === 'string' && raw.trim() === '') return undefined;
       const n = Number(raw);
       return Number.isFinite(n) ? n : undefined;
@@ -104,10 +105,13 @@ function fieldValue(field, raw) {
   }
 }
 
+const words = (s) => String(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+
+/** Whole-word, case-insensitive containment either way. */
 function related(a, b) {
-  const x = norm(a);
-  const y = norm(b);
-  return x !== '' && y !== '' && (x.includes(y) || y.includes(x));
+  const x = words(a);
+  const y = words(b);
+  return x !== '' && y !== '' && (` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `));
 }
 
 /**
@@ -148,20 +152,21 @@ export function fillFromMatch(design, draft, match) {
     const aliases = ALIASES[list.label] ?? {};
     const all = flatten(list.choices);
     const context = [
-      ...Object.values(mfields).map(String),
-      ...Object.entries(mlists).flatMap(([label, vals]) => (label === list.label ? [] : vals)).map(String),
-    ];
+      ...Object.values(mfields),
+      ...Object.entries(mlists).flatMap(([label, vals]) => (label === list.label ? [] : vals)),
+    ].filter((v) => typeof v === 'string');
 
     const picks = [];
     const ambiguous = [];
+    const missing = [];
     for (const name of names) {
       const target = norm(aliases[norm(name)] ?? name);
       const cands = all.filter((e) => norm(e.choice.label) === target);
-      if (cands.length === 0) { once(notInLists, name); continue; }
+      if (cands.length === 0) { missing.push(name); continue; }
       let hit = cands.length === 1 ? cands[0] : null;
       if (!hit) {
         // Same name under several parents: use the other values to choose.
-        const sys = (mlists[list.label] ?? []).map(String).filter((n) => n !== name);
+        const sys = (mlists[list.label] ?? []).filter((n) => typeof n === 'string' && n !== name);
         const pool = [...context, ...sys];
         const fit = cands.filter((e) => e.parents.some((p) => pool.some((v) => related(p.label, v))));
         if (fit.length === 1) hit = fit[0];
@@ -170,15 +175,23 @@ export function fillFromMatch(design, draft, match) {
       else once(ambiguous, name);
     }
 
-    let chosen = picks;
-    if (SINGLE.has(list.label) && picks.length > 1) {
-      chosen = [picks.reduce((best, p) => (p.depth > best.depth ? p : best))];
-    }
-    if (chosen.length) {
-      out.categories[list.id] = chosen.map((p) => p.choice.id);
-      filled.push(list.label);
+    if (SINGLE.has(list.label)) {
+      // At most one choice: exactly one candidate is picked, several are the owner's call.
+      if (picks.length === 1 && ambiguous.length === 0) {
+        out.categories[list.id] = [picks[0].choice.id];
+        filled.push(list.label);
+      } else {
+        for (const p of picks) once(unsure, p.choice.label);
+        for (const n of ambiguous) once(unsure, n);
+      }
+      if (picks.length === 0 && ambiguous.length === 0) for (const n of missing) once(notInLists, n);
     } else {
+      if (picks.length) {
+        out.categories[list.id] = picks.map((p) => p.choice.id);
+        filled.push(list.label);
+      }
       for (const n of ambiguous) once(unsure, n);
+      for (const n of missing) once(notInLists, n);
     }
   }
 

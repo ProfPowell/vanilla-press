@@ -27,9 +27,11 @@ export function cleanCredit(credit) {
  * @param {(msg: string) => void} o.setError the form's error line
  * @param {(file: File, credit: object) => Promise<string>} o.upload stores a cover, returns its filename
  * @param {(msg: string) => void} [o.onUnpaired]
+ * @param {string} [o.scanLabel] the photo button's words
+ * @param {string|null} [o.capture] the file input's capture hint; null for none (the Mac)
  * @returns {{el: HTMLElement, beforeSave: () => Promise<{warning?: string}>}|null}
  */
-export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled = () => {}, setError, upload, onUnpaired = () => {} }) {
+export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled = () => {}, setError, upload, onUnpaired = () => {}, scanLabel = 'Scan barcode', capture = 'environment' }) {
   if (!kind) return null;
   const h = (tag, attrs = {}, ...kids) => {
     const el = document.createElement(tag);
@@ -58,7 +60,7 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } },
   });
   const searchButton = h('button', { type: 'button', id: 'lookup-search', onclick: () => search() }, 'Search');
-  const scan = h('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: () => scanPhoto() });
+  const scan = h('input', { type: 'file', accept: 'image/*', capture, onchange: () => scanPhoto() });
 
   async function ask(body) {
     if (busy) return;
@@ -86,13 +88,13 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
     if (!query) return;
     return ask({ query });
   }
-  function scanPhoto() {
-    const file = scan.files?.[0];
+  function scanPhoto() { return sendPhoto(scan.files?.[0], true); }
+  function sendPhoto(file, clear) {
     if (!file) return;
     const form = new FormData();
     form.append('file', file, file.name || 'barcode.jpg');
     const done = ask(form);
-    try { scan.value = ''; } catch { /* some engines refuse */ }
+    if (clear) { try { scan.value = ''; } catch { /* some engines refuse */ } }
     return done;
   }
 
@@ -160,8 +162,15 @@ export function createLookupRow({ base, kind, getDesign, draft, fill, onFilled =
   const el = h('section', { id: 'lookup', class: 'phone-lookup', 'aria-label': 'Look up' },
     h('h2', {}, 'Look up'),
     h('div', { class: 'phone-row' },
-      h('label', { class: 'phone-button phone-pick' }, 'Scan barcode', scan),
+      h('label', { class: 'phone-button phone-pick' }, scanLabel, scan),
       text, searchButton),
     status, results, note, filled, coverBox);
+  // A photo dropped on the row is read like a chosen one; anything else is ignored.
+  el.addEventListener('dragover', (e) => e.preventDefault());
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const file = [...(e.dataTransfer?.files || [])].find((f) => /^image\//.test(f.type));
+    if (file) sendPhoto(file, false);
+  });
   return { el, beforeSave };
 }

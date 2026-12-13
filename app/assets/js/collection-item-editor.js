@@ -9,6 +9,8 @@ import { api, h } from './app-api.js';
 import { findChoice, slugify } from '../../../src/catalogs/model.js';
 import { uploadMedia } from '../../../editor/assets/js/media-upload.js';
 import { downscaleImage } from './downscale.js';
+import { createLookupRow } from '../../phone/lookup-row.js';
+import { fillFromMatch, lookupKind } from '../../../src/catalogs/lookup-fill.js';
 
 const LEVELS = [['public', 'Public'], ['friends', 'Friends'], ['private', 'Private']];
 const RANK = { public: 0, friends: 1, private: 2 };
@@ -332,7 +334,34 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
 
   const refusal = (err) => (err.data?.errors?.length ? err.data.errors.join(' ') : err.message);
 
+  let lookup = null; // { kind, row }: the Look up row, kept across redraws so a pick and its cover survive
+  let coverWarning = '';
+  /** The Look up row for the collection's lookup kind (none when Off). */
+  function lookupRow() {
+    const kind = lookupKind(catalog);
+    if (!kind) { lookup = null; return null; }
+    if (lookup?.kind === kind) return lookup.row;
+    const row = createLookupRow({
+      base: `${base.replace(/\/items\/[^/]+$/, '')}/lookup`,
+      kind,
+      getDesign: () => design,
+      draft,
+      fill: fillFromMatch,
+      onFilled: () => { markDirty(); render(); },
+      setError,
+      upload: async (file, credit) => (await upload(siteBase, file, { access: effective(), credit })).filename,
+      scanLabel: 'Choose a photo of a barcode',
+      capture: null,
+    });
+    lookup = { kind, row };
+    return row;
+  }
+
   async function save() {
+    // A ticked cover is stored first and put first in the photos; a failed one never stops the save.
+    const covered = await lookup?.row.beforeSave();
+    coverWarning = covered?.warning || '';
+    if (lookup && !coverWarning) drawPhotos();
     current = { ...current, ...await api(base, { method: 'PUT', body: body() }) };
     dirty = false;
     onSaved?.(current);
@@ -349,7 +378,7 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
     busy = true; setError(''); setStatus('Saving…');
     try {
       await save();
-      setStatus('Saved.');
+      setStatus(coverWarning || 'Saved.');
     } catch (err) {
       setStatus(''); setError(refusal(err));
     } finally { busy = false; }
@@ -442,6 +471,7 @@ export function createItemEditor({ siteId, container, catalog: given, item, tags
     container.replaceChildren(
       h('div', { class: 'design-actions' }, back, save$, parts.publish, parts.unpublish, delete$, parts.status),
       parts.error,
+      lookupRow()?.el ?? null,
       section('item-basics-h', 'About this item', buildBasics()),
       section('item-photos-h', 'Photos', ...buildPhotos()),
       design.lists.length ? section('item-categories-h', 'Categories', parts.categories) : null,

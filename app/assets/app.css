@@ -427,3 +427,18 @@ a.btn[aria-disabled] { opacity: 0.5; pointer-events: none; }
 .phone-pair qr-code { display: inline-block; }
 .phone-code { font-size: 1.5em; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; }
 #phone-addresses code { user-select: all; }
+
+/* The Look up box on an item (the same row the phone uses) */
+#lookup { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; margin-block-end: 1rem; border: 1px dashed currentColor; border-radius: 0.5rem; }
+#lookup h2 { margin: 0; font-size: 1rem; }
+#lookup .phone-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+#lookup .phone-row input[type="text"] { flex: 1 1 14rem; }
+#lookup .phone-button { cursor: pointer; }
+#lookup .phone-pick input[type="file"] { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+#lookup .phone-pick:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+#lookup .phone-lookup-results { display: grid; gap: 0.5rem; }
+#lookup .phone-lookup-match { display: flex; gap: 0.75rem; align-items: center; text-align: start; }
+#lookup .phone-lookup-match img, #lookup .phone-thumb-empty { inline-size: 2.5rem; block-size: 3.5rem; object-fit: cover; flex: none; }
+#lookup .phone-meta { display: block; font-size: 0.875rem; opacity: 0.75; }
+#lookup .phone-lookup-cover img { max-inline-size: 8rem; display: block; margin-block-end: 0.25rem; }
+#lookup .phone-lookup-cover[hidden] { display: none; }

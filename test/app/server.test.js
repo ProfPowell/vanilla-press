@@ -196,6 +196,13 @@ describe('app server', () => {
     assert.match(res.headers.get('content-type'), /javascript/);
   });
 
+  it('serves the shared Look up row to the Mac app under /app/phone/', async () => {
+    const row = await fetch(`${app.url}/app/phone/lookup-row.js`);
+    assert.equal(row.status, 200);
+    assert.match(row.headers.get('content-type'), /javascript/);
+    assert.match(await row.text(), /createLookupRow/);
+  });
+
   it('serves the brand files under /brand/', async () => {
     const svg = await fetch(`${app.url}/brand/favicon.svg`);
     assert.equal(svg.status, 200);

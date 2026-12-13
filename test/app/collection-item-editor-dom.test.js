@@ -50,9 +50,10 @@ before(async () => {
   saved.fetch = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const method = init.method || 'GET';
-    const body = init.body ? JSON.parse(init.body) : null;
+    const isForm = init.body instanceof FormData;
+    const body = init.body && !isForm ? JSON.parse(init.body) : null;
     const path = String(url).replace(/^\/api\/sites\/my%20site/, '');
-    calls.push({ method, url: String(url), path, body });
+    calls.push({ method, url: String(url), path, body, form: isForm ? init.body : null });
     const r = responders[`${method} ${path}`];
     if (r) return r(body);
     if (method === 'GET' && path === '/catalogs') return Response.json({ catalogs: [catalog()] });
@@ -488,5 +489,123 @@ describe('Collections page', () => {
     await section.show();
     await settle();
     assert.match(text(root.querySelector('#collection-items-mount')), /Zelda/);
+  });
+});
+
+describe('Item editor: Look up', () => {
+  const LOOKUP = `${base}/lookup`;
+  const hobbit = {
+    source: 'openlibrary', id: 'OL1M', title: 'The Hobbit', line: 'Tolkien', hasCover: true,
+    fields: { Note: 'From the lookup', Year: '1937' }, lists: { System: ['NES'] },
+    credit: { name: 'Cover from Open Library', site: 'Open Library', url: 'https://openlibrary.org' },
+  };
+  const gamesCatalog = () => catalog({ template: 'retro-games' });
+  const coverResponse = () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/jpeg', 'X-Cover-Credit': encodeURIComponent(JSON.stringify(hobbit.credit)) } });
+  const search = async (q = 'hobbit') => {
+    responders[`POST /catalogs/cat_1/lookup`] = () => Response.json({ kind: 'search', matches: [hobbit] });
+    $('#lookup-text').value = q;
+    click($('#lookup-search'));
+    await settle();
+  };
+
+  it('is hidden when the lookup is Off, and for a collection with no lookup', async () => {
+    await open(item(), catalog({ template: 'retro-games', design: { ...design(), lookup: 'off' } }));
+    assert.equal($('#lookup'), null);
+    await open(item(), catalog({ template: 'coins' }));
+    assert.equal($('#lookup'), null);
+  });
+
+  it('shows above the fields for a games collection', async () => {
+    await open(item(), gamesCatalog());
+    assert.ok($('#lookup'));
+    assert.equal($('#lookup').compareDocumentPosition($('#item-basics-h')) & 4, 4);
+  });
+
+  it('a pick fills empty places, keeps what was typed, and Save sends it', async () => {
+    await open(item({ title: '' }), gamesCatalog());
+    change($('#item-field-f_year'), '1999');
+    await search();
+    click($('#lookup-results button'));
+    await settle();
+    assert.equal($('#item-title').value, 'The Hobbit');
+    assert.equal($('#item-field-f_note').value, 'From the lookup');
+    assert.equal($('#item-field-f_year').value, '1999');
+    assert.match(text($('#lookup-filled')), /Filled from Open Library/);
+    assert.match(text($('[data-list-id="l_sys"]')), /Nintendo › NES/);
+    click($('#use-cover'));
+    $('#use-cover').checked = false;
+    click($('#item-save'));
+    await settle();
+    const b = putBody();
+    assert.equal(b.title, 'The Hobbit');
+    assert.equal(b.fields.f_note, 'From the lookup');
+    assert.equal(b.fields.f_year, 1999);
+    assert.deepEqual(b.categories, { l_sys: ['c_nes'] });
+  });
+
+  it('a name with no choice is reported, not created', async () => {
+    await open(item(), gamesCatalog());
+    responders[`POST /catalogs/cat_1/lookup`] = () => Response.json({ kind: 'search', matches: [{ ...hobbit, lists: { System: ['Nope'] } }] });
+    $('#lookup-text').value = 'x'; click($('#lookup-search')); await settle();
+    click($('#lookup-results button')); await settle();
+    assert.match(text($('#lookup-filled')), /Not in your lists: Nope/);
+    assert.equal($('[data-list-id="l_sys"] li'), null);
+  });
+
+  it('a second fill never replaces what is on the form, including edits to a filled field', async () => {
+    await open(item({ title: '' }), gamesCatalog());
+    await search();
+    click($('#lookup-results button'));
+    await settle();
+    change($('#item-field-f_note'), 'My own note');
+    click($('#lookup-results button'));
+    await settle();
+    assert.equal($('#item-field-f_note').value, 'My own note');
+  });
+
+  it('a dropped image file posts as multipart; a text file is ignored', async () => {
+    await open(item(), gamesCatalog());
+    responders[`POST /catalogs/cat_1/lookup`] = () => Response.json({ kind: 'code', matches: [hobbit] });
+    const drop = (f) => { const e = new win.Event('drop', { bubbles: true, cancelable: true }); e.dataTransfer = { files: [f] }; $('#lookup').dispatchEvent(e); };
+    drop(new win.File(['x'], 'a.txt', { type: 'text/plain' }));
+    await settle();
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+    drop(new win.File(['x'], 'shot.jpg', { type: 'image/jpeg' }));
+    await settle();
+    const post = calls.find((c) => c.method === 'POST');
+    assert.equal(post.path, '/catalogs/cat_1/lookup');
+    assert.equal(post.form.get('file').name, 'shot.jpg');
+    assert.equal(container.querySelectorAll('#lookup-results button').length, 1);
+  });
+
+  it('Save uploads the ticked cover first with its credit and puts it first in photos', async () => {
+    await open(item({ photos: [{ file: 'old.jpg', main: true }] }), gamesCatalog());
+    responders[`GET /catalogs/cat_1/lookup/cover/openlibrary/OL1M`] = () => coverResponse();
+    await search();
+    click($('#lookup-results button'));
+    await settle();
+    assert.equal($('#use-cover').getAttribute('checked'), null, 'not ticked when the item has photos');
+    $('#use-cover').checked = true;
+    click($('#item-save'));
+    await settle();
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].base, '/api/sites/my%20site');
+    assert.deepEqual(uploads[0].opts.credit, hobbit.credit);
+    assert.equal(uploads[0].opts.access, 'friends');
+    assert.deepEqual(putBody().photos, [{ file: 'up-1.jpg', main: true }, { file: 'old.jpg', main: false }]);
+    assert.ok($('[data-photo="up-1.jpg"]'));
+  });
+
+  it('a cover that will not load saves the item anyway and says so', async () => {
+    await open(item(), gamesCatalog());
+    responders[`GET /catalogs/cat_1/lookup/cover/openlibrary/OL1M`] = () => Response.json({ error: 'Look it up again; that result has expired.' }, { status: 410 });
+    await search();
+    click($('#lookup-results button'));
+    await settle();
+    $('#use-cover').checked = true;
+    click($('#item-save'));
+    await settle();
+    assert.ok(putBody());
+    assert.match(text($('#item-status')), /Saved without the cover: Look it up again/);
   });
 });

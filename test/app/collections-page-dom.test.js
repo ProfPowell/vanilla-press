@@ -466,6 +466,40 @@ describe('Collections section: hidden and unsaved edits', () => {
   });
 });
 
+describe('Collection lookup setting', () => {
+  it('a books-template collection with no key shows Books; a plain one shows Off', async () => {
+    catalogs = [catalog({ template: 'books' })];
+    await openDesign();
+    assert.deepEqual([...$('design-lookup').options].map((o) => o.value), ['books', 'games', 'off']);
+    assert.deepEqual([...$('design-lookup').options].map((o) => o.textContent), ['Books', 'Games', 'Off']);
+    assert.equal($('design-lookup').querySelector('[selected]').value, 'books');
+    assert.match(text($('collection-design')), /Look up items as/);
+  });
+  it('a collection with no lookup shows Off', async () => {
+    catalogs = [catalog({ template: 'coins' })];
+    await openDesign();
+    assert.equal($('design-lookup').querySelector('[selected]').value, 'off');
+  });
+  it('choosing Games saves design.lookup', async () => {
+    await openDesign();
+    responders['PUT /catalogs/cat_1'] = (body) => Response.json(catalog({ design: body.design }));
+    change($('design-lookup'), 'games');
+    click($('design-save'));
+    await settle();
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/catalogs/cat_1');
+    assert.equal(put.body.design.lookup, 'games');
+  });
+  it('leaving it alone does not add a key', async () => {
+    await openDesign();
+    responders['PUT /catalogs/cat_1'] = (body) => Response.json(catalog({ design: body.design }));
+    change($('design-title'), 'Renamed');
+    click($('design-save'));
+    await settle();
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/catalogs/cat_1');
+    assert.equal('lookup' in put.body.design, false);
+  });
+});
+
 describe('Collection section setting', () => {
   it('offers Collections (default) and each posts section; choosing Art saves section "art"', async () => {
     responders['GET /sections'] = () => Response.json({ sections: [

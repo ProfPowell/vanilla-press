@@ -213,6 +213,30 @@ describe('phone Look up row', () => {
     assert.equal(win.document.querySelectorAll('#lookup-results button').length, 1);
   });
 
+  it('a dropped image file posts as multipart; other drops are ignored', async () => {
+    mount();
+    responders[`POST ${BASE}`] = () => Response.json({ kind: 'code', matches: [hobbit] });
+    const drop = (files) => {
+      const e = new win.Event('drop', { bubbles: true, cancelable: true });
+      e.dataTransfer = { files };
+      $('#lookup').dispatchEvent(e);
+      return e;
+    };
+    const e1 = drop([new File(['x'], 'notes.txt', { type: 'text/plain' })]);
+    await settle();
+    assert.equal(calls.length, 0);
+    assert.equal(e1.defaultPrevented, true);
+    drop([new File([new Uint8Array([9])], 'shot.jpg', { type: 'image/jpeg' })]);
+    await settle();
+    assert.equal(calls[0].form.get('file').name, 'shot.jpg');
+    assert.equal(win.document.querySelectorAll('#lookup-results button').length, 1);
+  });
+
+  it('scanLabel renames the photo button', () => {
+    mount({ scanLabel: 'Choose a photo of a barcode' });
+    assert.match(text($('#lookup')), /Choose a photo of a barcode/);
+  });
+
   it('an error response shows its text in the form error line', async () => {
     mount();
     responders[`POST ${BASE}`] = () => Response.json({ error: 'Couldn’t read a barcode in that photo. Try again.' }, { status: 400 });

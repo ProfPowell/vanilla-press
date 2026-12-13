@@ -6,6 +6,7 @@
  * @module collection-design
  */
 import { api, h } from './app-api.js';
+import { lookupKind } from '../../../src/catalogs/lookup-fill.js';
 import { newId, slugify, MAX_CHOICE_LABEL } from '../../../src/catalogs/model.js';
 
 const LEVELS = [['public', 'Public'], ['friends', 'Friends'], ['private', 'Private']];
@@ -101,6 +102,11 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
     parts.section = sectionSelect;
     drawSections([]);
     loadSections();
+    const lookup = h('select', { id: 'design-lookup' },
+      ...[['books', 'Books'], ['games', 'Games'], ['off', 'Off']].map(([v, l]) => h('option', { value: v }, l)));
+    const shownLookup = lookupKind({ template: catalog.template, design: draft.design }) ?? 'off';
+    for (const o of lookup.options) o.toggleAttribute('selected', o.value === shownLookup);
+    lookup.addEventListener('change', () => { draft.design.lookup = lookup.value; markDirty(); });
     return h('div', { class: 'design-basics' },
       labelled('design-title', 'Title', title),
       labelled('design-description', 'Description', description),
@@ -108,7 +114,9 @@ export function createDesignEditor({ siteId, container, catalog, agencies, confi
       labelled('design-access', 'Who can see this collection', access,
         h('p', { id: 'design-access-note', class: 'detail-hint' }, 'Friends and Private collections are left out of the public site. An item is never more public than its collection.')),
       labelled('design-section', 'Shown in section', sectionSelect,
-        h('div', {}, h('p', { class: 'detail-hint' }, 'Put this collection’s pages under one of the site’s sections instead of /collections/.'), parts.sectionMove)));
+        h('div', {}, h('p', { class: 'detail-hint' }, 'Put this collection’s pages under one of the site’s sections instead of /collections/.'), parts.sectionMove)),
+      labelled('design-lookup', 'Look up items as', lookup,
+        h('p', { class: 'detail-hint' }, 'Adds a Look up box to each item: type or photograph an ISBN or barcode, or type a title, and the form fills in.')));
   }
 
   /** The section choices: the default, then each posts section (the saved one stays even if the site no longer lists it). */

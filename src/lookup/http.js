@@ -78,12 +78,15 @@ export async function getJson(url, { fetch: f = globalThis.fetch, timeoutMs = 80
 
 /**
  * Fetch raw bytes (a cover image) with the same timeout and plain messages as getJson.
- * Resolves null on 404. Gives up on a body larger than maxBytes (resolves null).
+ * Resolves null on 404, on a body larger than maxBytes (reading stops as soon as
+ * it is exceeded), or when `allow` refuses the URL. Redirects are followed by hand
+ * (at most 3), each checked with `allow`; more than 3 resolves null.
  * @param {string} url
- * @param {{ fetch?: typeof fetch, timeoutMs?: number, source?: string, maxBytes?: number }} [opts]
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, source?: string, maxBytes?: number,
+ *           allow?: (url: string) => Promise<boolean> }} [opts]
  * @returns {Promise<Uint8Array|null>}
  */
-export async function getBytes(url, { fetch: f = globalThis.fetch, timeoutMs = 8000, source = 'The lookup service', maxBytes = Infinity } = {}) {
+export async function getBytes(url, { fetch: f = globalThis.fetch, timeoutMs = 8000, source = 'The lookup service', maxBytes = Infinity, allow } = {}) {
   const tail = 'try again or fill it in by hand.';
   const ctl = new AbortController();
   let timer;
@@ -91,13 +94,39 @@ export async function getBytes(url, { fetch: f = globalThis.fetch, timeoutMs = 8
   timedOut.catch(() => {});
   try {
     const work = (async () => {
-      const res = await f(url, { method: 'GET', headers: { 'User-Agent': USER_AGENT }, signal: ctl.signal });
-      if (res.status === 404) return null;
-      if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`, res.status);
-      const len = Number(res.headers?.get?.('content-length'));
-      if (Number.isFinite(len) && len > maxBytes) return null;
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      return bytes.length > maxBytes ? null : bytes;
+      let current = url;
+      for (let hops = 0; ; hops++) {
+        if (allow && !(await allow(current))) return null;
+        const res = await f(current, { method: 'GET', headers: { 'User-Agent': USER_AGENT }, redirect: 'manual', signal: ctl.signal });
+        if ([301, 302, 303, 307, 308].includes(res.status)) {
+          const loc = res.headers?.get?.('location');
+          if (!loc || hops >= 3) return null;
+          try { current = new URL(loc, current).href; } catch { return null; }
+          continue;
+        }
+        if (res.status === 404) return null;
+        if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`, res.status);
+        const len = Number(res.headers?.get?.('content-length'));
+        if (Number.isFinite(len) && len > maxBytes) return null;
+        if (!res.body?.getReader) {
+          const b = new Uint8Array(await res.arrayBuffer());
+          return b.length > maxBytes ? null : b;
+        }
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > maxBytes) { reader.cancel().catch(() => {}); return null; }
+          chunks.push(value);
+        }
+        const out = new Uint8Array(total);
+        let at = 0;
+        for (const c of chunks) { out.set(c, at); at += c.length; }
+        return out;
+      }
     })();
     work.catch(() => {});
     return await Promise.race([work, timedOut]);

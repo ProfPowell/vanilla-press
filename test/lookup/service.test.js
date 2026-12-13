@@ -11,7 +11,7 @@ const fx = (n) => readFileSync(new URL(`../fixtures/lookup/${n}`, import.meta.ur
 const img = (n) => new Uint8Array(readFileSync(new URL(`../fixtures/lookup/${n}`, import.meta.url)));
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
 
-function setup({ igdbKey = true, routes = {}, now } = {}) {
+function setup({ igdbKey = true, routes = {}, now, hosts = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'vp-lookup-'));
   const env = { VP_CONFIG_DIR: dir };
   if (igdbKey) updateService('igdb', { key: 'cid\nSECRET-xyz' }, env);
@@ -30,7 +30,8 @@ function setup({ igdbKey = true, routes = {}, now } = {}) {
     return new Response('nope', { status: 404 });
   };
   const clock = { t: 1_000_000 };
-  const lookup = createLookup({ env, fetch, now: now ?? (() => clock.t), timeoutMs: 8000 });
+  const lookupHost = async (h) => [{ address: hosts[h] ?? '93.184.216.34' }];
+  const lookup = createLookup({ env, fetch, lookupHost, now: now ?? (() => clock.t), timeoutMs: 8000 });
   return { lookup, calls, clock, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -183,4 +184,95 @@ test('cover(): not an image, or too big, is null', async () => {
   const r = await big.lookup.find('books', { query: '9780261103344' });
   assert.equal(await big.lookup.cover(r.matches[0].source, r.matches[0].id), null);
   big.done();
+});
+
+// ---- cover safety ----
+const upcRoute = (img) => ({ 'https://api.upcitemdb.com/': JSON.stringify({ code: 'OK', items: [{ title: 'Earthbound - Super Nintendo', images: [img] }] }) });
+async function coverFor(s, query = '045496830434') {
+  const { matches } = await s.lookup.find('games', { query });
+  return s.lookup.cover(matches[0].source, matches[0].id);
+}
+const noIgdb = { igdbKey: false };
+
+test('cover(): an http URL is refused without a request', async () => {
+  const s = setup({ ...noIgdb, routes: upcRoute('http://img.test/c.png') });
+  assert.equal(await coverFor(s), null);
+  assert.ok(!s.calls.some((u) => u.startsWith('http://img.test')));
+  s.done();
+});
+
+test('cover(): a host resolving to a private address is refused', async () => {
+  for (const addr of ['127.0.0.1', '192.168.1.5', '::1', '10.0.0.2', '169.254.169.254', '100.64.0.1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '0.0.0.0']) {
+    const s = setup({ ...noIgdb, routes: { ...upcRoute('https://img.test/c.png'), 'https://img.test/': () => new Response(PNG) }, hosts: { 'img.test': addr } });
+    assert.equal(await coverFor(s), null, addr);
+    assert.ok(!s.calls.some((u) => u.startsWith('https://img.test')), addr);
+    s.done();
+  }
+});
+
+test('cover(): a literal private IP host is refused; a public one is fine', async () => {
+  const s = setup({ ...noIgdb, routes: upcRoute('https://192.168.1.5/c.png') });
+  assert.equal(await coverFor(s), null);
+  s.done();
+  const ok = setup({ ...noIgdb, routes: { ...upcRoute('https://img.test/c.png'), 'https://img.test/': () => new Response(PNG) } });
+  assert.equal((await coverFor(ok)).type, 'image/png');
+  ok.done();
+});
+
+test('cover(): a redirect to a private host is refused; a safe redirect is followed', async () => {
+  const redirect = (to) => () => new Response(null, { status: 302, headers: { location: to } });
+  const s = setup({ ...noIgdb, routes: { ...upcRoute('https://img.test/c.png'), 'https://img.test/': redirect('https://internal.test/x.png'), 'https://internal.test/': () => new Response(PNG) }, hosts: { 'internal.test': '192.168.1.5' } });
+  assert.equal(await coverFor(s), null);
+  assert.ok(!s.calls.some((u) => u.startsWith('https://internal.test')));
+  s.done();
+  const http = setup({ ...noIgdb, routes: { ...upcRoute('https://img.test/c.png'), 'https://img.test/': redirect('http://other.test/x.png') } });
+  assert.equal(await coverFor(http), null);
+  http.done();
+  const good = setup({ ...noIgdb, routes: { ...upcRoute('https://img.test/c.png'), 'https://img.test/': redirect('https://cdn.test/x.png'), 'https://cdn.test/': () => new Response(PNG) } });
+  assert.equal((await coverFor(good)).type, 'image/png');
+  good.done();
+});
+
+test('cover(): more than 3 redirects is refused', async () => {
+  let n = 0;
+  const s = setup({ ...noIgdb, routes: { ...upcRoute('https://img.test/c.png'), 'https://img.test/': () => new Response(null, { status: 302, headers: { location: `https://img.test/${++n}.png` } }) } });
+  assert.equal(await coverFor(s), null);
+  assert.equal(n, 4);
+  s.done();
+});
+
+test('cover(): an SVG body is refused', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>alert(1)</script></svg>';
+  const s = setup({ routes: { 'https://covers.openlibrary.org/': () => new Response(svg, { headers: { 'content-type': 'image/png' } }) } });
+  const { matches } = await s.lookup.find('books', { query: '9780261103344' });
+  assert.equal(await s.lookup.cover(matches[0].source, matches[0].id), null);
+  s.done();
+});
+
+test('getBytes stops reading once the limit is passed', async () => {
+  const { getBytes } = await import('../../src/lookup/http.js');
+  let pulled = 0;
+  const body = new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(100)); } });
+  const f = async () => new Response(body, { status: 200 });
+  assert.equal(await getBytes('https://x.test/a', { fetch: f, maxBytes: 250 }), null);
+  assert.ok(pulled <= 5, `pulled ${pulled}`);
+});
+
+test('public matches are copies: changing one does not change the cache', async () => {
+  const s = setup();
+  const a = await s.lookup.find('books', { query: '9780261103344' });
+  a.matches[0].title = 'Changed';
+  a.matches[0].credit.name = 'Changed';
+  const b = await s.lookup.find('books', { query: '9780261103344' });
+  assert.notEqual(b.matches[0].title, 'Changed');
+  assert.notEqual(b.matches[0].credit.name, 'Changed');
+  s.done();
+});
+
+test('games: IGDB failing on a barcode falls back to the UPCitemdb match', async () => {
+  const s = setup({ routes: { 'https://api.igdb.com/': () => new Response('x', { status: 500 }) } });
+  const { matches, note } = await s.lookup.find('games', { query: '045496830434' });
+  assert.equal(matches[0].source, 'upcitemdb');
+  assert.equal(note, undefined);
+  s.done();
 });

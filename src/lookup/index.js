@@ -8,6 +8,9 @@ import { createIgdb, igdbCredentials } from './igdb.js';
 import { serviceKey } from '../services/store.js';
 import { inspectFile } from '../media/inspect.js';
 import { MAX_BYTES } from '../media/limits.js';
+import { isSafeCoverUrl } from './hosts.js';
+
+const COVER_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 const TTL_MS = 30 * 60_000;
 const NEEDS_INPUT = 'Type an ISBN, barcode or title, or scan a barcode.';
@@ -18,14 +21,14 @@ const NOTHING = 'Nothing found for that barcode; try the title.';
 
 /** A match without its remote cover URL, as the screens and phone see it. */
 function publicMatch({ coverUrl, ...rest }) {
-  return { ...rest, hasCover: Boolean(coverUrl) };
+  return structuredClone({ ...rest, hasCover: Boolean(coverUrl) });
 }
 
 /**
  * The lookup service: books and games, with a 30 minute memory of what it found.
  * @param {{ env?: NodeJS.ProcessEnv, fetch?: typeof fetch, now?: () => number, timeoutMs?: number }} [opts]
  */
-export function createLookup({ env = process.env, fetch = globalThis.fetch, now = Date.now, timeoutMs = 8000 } = {}) {
+export function createLookup({ env = process.env, fetch = globalThis.fetch, now = Date.now, timeoutMs = 8000, lookupHost } = {}) {
   const opts = { fetch, timeoutMs };
   const credentials = () => igdbCredentials(serviceKey('igdb', env));
   const igdb = createIgdb({ fetch, now, timeoutMs, credentials });
@@ -55,8 +58,12 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
     const { query, system } = cleanProductName(product.name);
     const hasKey = Boolean(credentials());
     if (hasKey && query) {
-      const found = await igdb.search(query, system ? { system } : {});
-      if (found.length) return { matches: found };
+      try {
+        const found = await igdb.search(query, system ? { system } : {});
+        if (found.length) return { matches: found };
+      } catch (err) {
+        if (!(err instanceof LookupError)) throw err; // IGDB trouble: fall back to the barcode's own answer
+      }
     }
     const match = {
       source: 'upcitemdb',
@@ -106,10 +113,10 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
     sweep();
     const entry = matchesById.get(`${source}|${id}`);
     if (!entry || !entry.match.coverUrl) return null;
-    const bytes = await getBytes(entry.match.coverUrl, { fetch, timeoutMs, source: entry.match.credit.site, maxBytes: MAX_BYTES });
+    const bytes = await getBytes(entry.match.coverUrl, { fetch, timeoutMs, source: entry.match.credit.site, maxBytes: MAX_BYTES, allow: (u) => isSafeCoverUrl(u, lookupHost) });
     if (!bytes || bytes.length === 0) return null;
     const info = inspectFile(bytes, '');
-    if (!info || info.kind !== 'image') return null;
+    if (!info || !COVER_TYPES.has(info.mime)) return null;
     return { bytes, type: info.mime, credit: entry.match.credit };
   }
 

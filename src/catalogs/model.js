@@ -168,11 +168,13 @@ export function validateDesign(design) {
 /**
  * @param {Object} item
  * @param {Object} design
+ * @param {{untitledOk?: boolean}} [opts] - a collection with a lookup lets a draft start without a title
  * @returns {string[]} error messages (empty when valid)
  */
-export function validateItem(item, design) {
+export function validateItem(item, design, { untitledOk = false } = {}) {
   const errors = [];
-  if (!item || typeof item.title !== 'string' || !item.title.trim()) errors.push('Title is required');
+  if (!item || typeof item.title !== 'string') errors.push('Title is required');
+  else if (!item.title.trim() && !untitledOk) errors.push('Title is required');
   if (item?.rating != null && !(Number.isInteger(item.rating) && item.rating >= 1 && item.rating <= 5)) {
     errors.push('Rating must be a whole number from 1 to 5');
   }

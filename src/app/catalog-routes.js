@@ -320,7 +320,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     // The item's own level is stored as given; what it shows at is the higher of that and
     // the collection's (effectiveLevel), so a collection made more public later takes its items along.
     checkAccess(partial.access);
-    const errors = validateItem(partial, catalog.design);
+    const errors = validateItem(partial, catalog.design, { untitledOk: !!lookupKind(catalog) });
     if (errors.length) throw new HttpError(400, 'The item is not valid', { errors });
     sendJson(res, 201, createItem(db, catalog.id, partial));
   }));
@@ -336,7 +336,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     checkSlug(patch.slug);
     checkAccess(patch.access);
     const next = { ...cur, ...patch };
-    const errors = validateItem(next, catalog.design);
+    const errors = validateItem(next, catalog.design, { untitledOk: !!lookupKind(catalog) && next.status !== 'published' });
     if (errors.length) throw new HttpError(400, 'The item is not valid', { errors });
     sendJson(res, 200, updateItem(db, cur.id, patch));
   }));

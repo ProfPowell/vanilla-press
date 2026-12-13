@@ -242,6 +242,13 @@ describe('phone capture end to end', () => {
     assert.match(page.text, /<title>/);
     assert.equal((await raw(phonePort, '/phone/vp/capture.js')).status, 200);
     assert.equal((await raw(phonePort, '/phone/downscale.js')).status, 200);
+    const fill = await raw(phonePort, '/phone/lookup-fill.js');
+    assert.equal(fill.status, 200);
+    assert.match(fill.text, /export function fillFromMatch/);
+    // only that one file is shared, never the source tree around it
+    assert.notEqual((await raw(phonePort, '/phone/model.js')).status, 200);
+    assert.notEqual((await raw(phonePort, '/phone/catalogs/model.js')).status, 200);
+    assert.notEqual((await raw(phonePort, '/phone/lookup-fill.js/../model.js')).status, 200);
   });
 
   it('an unpaired phone gets nothing but the page', async () => {

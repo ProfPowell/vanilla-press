@@ -4,6 +4,8 @@
  * @module phone/capture
  */
 import { downscaleImage } from '/phone/downscale.js';
+import { fillFromMatch, lookupKind } from '/phone/lookup-fill.js';
+import { createLookupRow } from './lookup-row.js';
 import {
   effectiveAccess, flattenChoices, parseRoute, routeHash, itemBody, fieldValue, fieldText,
   findItems, guessPhoneName,
@@ -88,10 +90,11 @@ async function api(path, { method = 'GET', body } = {}) {
 const siteApi = (siteId) => `/sites/${encodeURIComponent(siteId)}`;
 const mediaUrl = (siteId, file) => `/phone/media/${encodeURIComponent(siteId)}/${encodeURIComponent(file)}`;
 
-async function uploadPhoto(siteId, file, access) {
+async function uploadPhoto(siteId, file, access, credit) {
   const form = new FormData();
   form.append('file', file, file.name || 'photo.jpg');
   form.append('access', access);
+  if (credit) form.append('credit', JSON.stringify(credit));
   const res = await fetch(`/phone/api${siteApi(siteId)}/media`, { method: 'POST', body: form, credentials: 'same-origin' });
   let data = null;
   try { data = await res.json(); } catch { /* no body */ }
@@ -349,7 +352,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
   };
   drawLists();
 
-  // Fields
+  // Fields (a lookup redraws them)
   const fieldInput = (f) => {
     const id = `field-${f.id}`;
     const value = fieldText(f, draft.fields[f.id]);
@@ -369,6 +372,23 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
     const level = f.level && f.level !== 'public' ? ` (${f.level})` : '';
     return h('div', {}, h('label', { for: id }, f.label, level ? h('span', { class: 'phone-meta', style: 'display:inline;font-weight:normal' }, level) : null), control);
   };
+
+  const fieldsBox = h('div', { id: 'fields' });
+  const drawFields = () => fieldsBox.replaceChildren(...(design.fields || []).map(fieldInput));
+  drawFields();
+
+  // Look up (books and games): fills what is empty; the owner still presses Save
+  const lookup = createLookupRow({
+    base: `/phone/api${siteApi(siteId)}/catalogs/${encodeURIComponent(c.id)}/lookup`,
+    kind: lookupKind({ ...c, design }),
+    getDesign: () => design,
+    draft,
+    fill: fillFromMatch,
+    onFilled: () => { title.value = draft.title || ''; drawLists(); drawFields(); touch(); },
+    setError: (msg) => setError(msg),
+    upload: (file, credit) => uploadPhoto(siteId, file, effectiveAccess(draft.access, c.access), credit),
+    onUnpaired: (msg) => pairView(msg),
+  });
 
   // Grade
   const gradeBox = h('div', { id: 'grade' });
@@ -421,6 +441,10 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
     saving = true; setError(''); status.textContent = 'Saving…';
     const pickers = [...app.querySelectorAll('input[type=file]')];
     pickers.forEach((i) => { i.disabled = true; }); // no upload may start that this save would miss
+    let coverWarning = '';
+    try {
+      if (lookup) { coverWarning = (await lookup.beforeSave()).warning || ''; drawPhotos(); }
+    } catch (err) { coverWarning = `Saved without the cover: ${err.message}`; }
     const body = itemBody(draft);
     const base = `${siteApi(siteId)}/catalogs/${encodeURIComponent(c.id)}/items`;
     try {
@@ -430,6 +454,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
       dirty = false;
       keep.clear();
       flash = item ? `Saved “${saved.title}”.` : `Saved “${saved.title}” as a draft. Finish and publish it on the Mac.`;
+      if (coverWarning) flash += ` ${coverWarning}`;
       location.hash = again ? routeHash({ siteId, catalogId: c.id, view: 'new' }) : routeHash({ siteId, catalogId: c.id });
       if (again) route(); // same hash when adding another from a new item
     } catch (err) {
@@ -449,6 +474,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
     h('h1', {}, item ? 'Edit item' : `New ${c.title} item`),
     restored ? h('p', { class: 'phone-flash', role: 'status' }, 'Restored what you entered before the page reloaded. Save to keep it.') : null,
     published ? h('p', { class: 'phone-hint' }, 'This item is published. Your changes are saved here; publish them from the Mac to update the site.') : null,
+    lookup?.el,
     h('form', { onsubmit: (e) => { e.preventDefault(); save(false).catch(fail); }, id: 'item-form' },
       h('h2', {}, 'Photos'),
       photos,
@@ -458,7 +484,7 @@ function itemForm({ siteId, catalog: c, item, usedTags, grading }) {
       h('label', { for: 'item-title' }, 'Title'),
       title,
       lists,
-      ...(design.fields || []).map(fieldInput),
+      fieldsBox,
       gradeBox,
       h('label', { for: 'tag-input' }, 'Tags'),
       tagChips,

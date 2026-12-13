@@ -296,6 +296,10 @@ export async function startPhoneServer({ port, host = '0.0.0.0', root, store, pa
       if (path === '/phone/downscale.js' && method === 'GET') {
         if (serveFile(res, join(root, 'app', 'assets', 'js', 'downscale.js'), { req })) return;
       }
+      if (path === '/phone/lookup-fill.js' && method === 'GET') {
+        // The one shared file (pure, no imports) the capture page fills the form with.
+        if (serveFile(res, join(root, 'src', 'catalogs', 'lookup-fill.js'), { req })) return;
+      }
       if ((method === 'GET' || method === 'HEAD') && serveStatic(req, res, mounts)) return;
 
       if (path === '/phone/api/pair' && method === 'POST') {

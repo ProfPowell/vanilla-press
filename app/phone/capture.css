@@ -79,3 +79,12 @@ details.phone-more summary { font-weight: 600; min-height: 2.75rem; display: fle
 .phone-search { margin-bottom: 0.75rem; }
 .phone-save button:not(.phone-primary), .phone-main button:not(.phone-primary) { background: none; color: inherit; border: 1px solid var(--phone-line); }
 .phone-main .phone-chips button { border: 0; }
+.phone-lookup { margin: 0 0 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--phone-line); }
+.phone-lookup .phone-row input[type=text] { flex: 2 1 12rem; }
+.phone-lookup-results { display: grid; gap: 0.5rem; margin: 0.5rem 0; }
+.phone-lookup-match { display: flex; gap: 0.75rem; align-items: center; text-align: left; width: 100%; min-height: 3.5rem; background: none; color: inherit; border: 1px solid var(--phone-line); }
+.phone-lookup-match img, .phone-lookup-match .phone-thumb-empty { width: 2.75rem; height: 4rem; object-fit: cover; border-radius: 0.25rem; flex: none; }
+.phone-lookup-match .phone-meta { display: block; }
+.phone-lookup-cover { display: flex; gap: 0.75rem; align-items: center; margin: 0.5rem 0; }
+.phone-lookup-cover img { width: 4rem; border-radius: 0.25rem; }
+.phone-check { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }

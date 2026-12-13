@@ -40,18 +40,28 @@ function serviceCard(row) {
   ];
 
   if (row.key) {
-    const inputId = `service-${row.id}-key`;
-    const form = h('form', { class: 'service-key', 'data-id': row.id },
-      h('label', { for: inputId }, row.key.label),
-      h('div', { class: 'row' },
-        h('input', {
-          id: inputId, name: 'key', type: 'password', autocomplete: 'off', spellcheck: 'false',
-          required: true, placeholder: row.key.placeholder, 'data-control': 'key',
-        }),
-        h('button', { type: 'submit', class: 'primary', 'data-control': 'save' }, 'Save key', hidden(` for ${row.label}`)),
-        row.key.canRemove
-          ? h('button', { type: 'button', 'data-action': 'remove', 'data-control': 'remove' }, 'Remove key', hidden(` for ${row.label}`))
-          : null));
+    const parts = row.key.parts || null;
+    const buttons = [
+      h('button', { type: 'submit', class: 'primary', 'data-control': 'save' }, 'Save key', hidden(` for ${row.label}`)),
+      row.key.canRemove
+        ? h('button', { type: 'button', 'data-action': 'remove', 'data-control': 'remove' }, 'Remove key', hidden(` for ${row.label}`))
+        : null,
+    ];
+    const box = (id, name) => h('input', {
+      id, name, type: 'password', autocomplete: 'off', spellcheck: 'false',
+      required: !parts, placeholder: row.key.placeholder, 'data-control': 'key',
+    });
+    const form = h('form', { class: 'service-key', 'data-id': row.id });
+    if (parts) {
+      parts.forEach((label, i) => {
+        const inputId = `service-${row.id}-key-${i}`;
+        form.append(h('label', { for: inputId }, label), h('div', { class: 'row' }, box(inputId, `key${i}`)));
+      });
+      form.append(h('div', { class: 'row' }, ...buttons));
+    } else {
+      const inputId = `service-${row.id}-key`;
+      form.append(h('label', { for: inputId }, row.key.label), h('div', { class: 'row' }, box(inputId, 'key'), ...buttons));
+    }
     children.push(form);
   }
 
@@ -84,10 +94,10 @@ function groupSection(group) {
  * unless `clearKey` (after that key was saved).
  */
 function replaceCard(old, state, focusControl, { clearKey = false } = {}) {
-  const typed = old.querySelector('input[data-control="key"]')?.value ?? '';
+  const typed = [...old.querySelectorAll('input[data-control="key"]')].map((i) => i.value);
   const card = serviceCard(serviceRow(state));
   const input = card.querySelector('input[data-control="key"]');
-  if (input && !clearKey) input.value = typed;
+  if (!clearKey) card.querySelectorAll('input[data-control="key"]').forEach((i, n) => { i.value = typed[n] ?? ''; });
   old.replaceWith(card);
   const target = card.querySelector(`[data-control="${focusControl}"]`) || input;
   target?.focus();
@@ -130,9 +140,17 @@ groupsEl.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.service-key');
   if (!form) return;
   e.preventDefault();
-  const input = form.querySelector('input[data-control="key"]');
-  const key = input.value.trim();
-  if (!key) { input.value = ''; input.focus(); return; }
+  const inputs = [...form.querySelectorAll('input[data-control="key"]')];
+  const parts = inputs.map((i) => i.value.trim());
+  const key = parts.join('\n');
+  if (parts.every((p) => !p)) { for (const i of inputs) i.value = ''; inputs[0].focus(); return; }
+  if (parts.some((p) => !p)) {
+    const names = [...form.querySelectorAll('label')].map((l) => l.textContent.trim());
+    showError(`Fill in both the ${names.join(' and the ')}.`);
+    inputs[parts.findIndex((p) => !p)].focus();
+    return;
+  }
+  showError('');
   const state = await save(form.closest('.service-card'), { key }, 'key', { clearKey: true });
   if (state) announce(`${state.label} key saved. ${serviceRow(state).status}.`);
 });

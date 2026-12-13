@@ -1,0 +1,8 @@
+[
+  {"id":1022,"name":"The Legend of Zelda","first_release_date":530841600,
+   "platforms":[{"id":18,"name":"Nintendo Entertainment System","abbreviation":"NES"},{"id":99,"name":"Family Computer Disk System","abbreviation":"FDS"}],
+   "genres":[{"id":31,"name":"Adventure"}],
+   "involved_companies":[{"id":1,"company":{"id":70,"name":"Nintendo"},"publisher":true,"developer":false},{"id":2,"company":{"id":71,"name":"Nintendo EAD"},"publisher":false,"developer":true}],
+   "cover":{"id":5,"image_id":"co1abc"}},
+  {"id":2000,"name":"Zelda II: The Adventure of Link"}
+]

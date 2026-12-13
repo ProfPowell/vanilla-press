@@ -15,7 +15,7 @@ describe('services store', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('catalog has the groups and the four image services', () => {
-    assert.deepEqual(SERVICE_GROUPS.map((g) => g.id), ['image-search', 'sound-video', 'ai']);
+    assert.deepEqual(SERVICE_GROUPS.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups']);
     const by = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
     assert.equal(by.openverse.needsKey, false);
     assert.equal(by.unsplash.mode, 'link');
@@ -43,12 +43,12 @@ describe('services store', () => {
     assert.equal(statSync(join(dir, 'services.json')).mode & 0o777, 0o600);
   });
 
-  it('servicesState lists 3 groups, no key in the JSON, openverse ready with no file', () => {
+  it('servicesState lists 4 groups, no key in the JSON, openverse ready with no file', () => {
     assert.equal(existsSync(join(dir, 'services.json')), false);
     updateService('pixabay', { key: 'SECRET-KEY-123' }, env);
     const state = servicesState(env);
-    assert.equal(state.groups.length, 3);
-    assert.deepEqual(state.groups.map((g) => g.id), ['image-search', 'sound-video', 'ai']);
+    assert.equal(state.groups.length, 4);
+    assert.deepEqual(state.groups.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups']);
     assert.equal(state.groups[0].services.length, 4);
     assert.equal(JSON.stringify(state).includes('SECRET-KEY-123'), false);
     const by = Object.fromEntries(state.groups[0].services.map((s) => [s.id, s]));
@@ -64,6 +64,21 @@ describe('services store', () => {
     assert.equal(by.pexels.keyName, 'API key');
     assert.equal(by.pixabay.keyName, 'API key');
     assert.equal(by.openverse.keyName, null);
+  });
+
+  it('the lookup services: two keyless and IGDB with a two-part key', () => {
+    const group = servicesState(env).groups.find((g) => g.id === 'collection-lookups');
+    const by = Object.fromEntries(group.services.map((s) => [s.id, s]));
+    assert.deepEqual(group.services.map((s) => s.id), ['openlibrary', 'upcitemdb', 'igdb']);
+    assert.equal(by.openlibrary.needsKey, false);
+    assert.equal(by.upcitemdb.ready, true);
+    assert.equal(by.igdb.needsKey, true);
+    assert.equal(by.igdb.ready, false);
+    assert.deepEqual(by.igdb.keyParts, ['Client ID', 'Client Secret']);
+    assert.equal(by.igdb.signupUrl, 'https://dev.twitch.tv/console/apps');
+    assert.equal(by.pexels, undefined);
+    assert.equal(updateService('igdb', { key: 'id\nsecret' }, env).hasKey, true);
+    assert.equal(serviceKey('igdb', env), 'id\nsecret');
   });
 
   it('enabled: false makes ready false', () => {

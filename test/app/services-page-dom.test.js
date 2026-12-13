@@ -15,7 +15,7 @@ let state;
 let pending; // [{ id, body, resolve(ok) }]
 
 function stateOf(id) {
-  return state.groups[0].services.find((s) => s.id === id);
+  return state.groups.flatMap((g) => g.services).find((s) => s.id === id);
 }
 
 before(async () => {
@@ -28,6 +28,10 @@ before(async () => {
         svc('pexels', 'Pexels'),
       ] },
       { id: 'ai', label: 'AI generation', services: [] },
+      { id: 'collection-lookups', label: 'Collection lookups', services: [
+        svc('openlibrary', 'Open Library', { needsKey: false, ready: true, signupUrl: null }),
+        svc('igdb', 'IGDB', { keyName: null, keyParts: ['Client ID', 'Client Secret'], signupUrl: 'https://dev.twitch.tv/console/apps' }),
+      ] },
     ],
   };
   globalThis.fetch = (url, init = {}) => {
@@ -174,6 +178,50 @@ describe('Services screen: one save at a time per card', () => {
     assert.equal(isOn('openverse'), false);
     flip('openverse');
     pending[1].resolve();
+    await tick();
+  });
+});
+
+describe('Services screen: a key in two parts (IGDB)', () => {
+  const parts = () => [...card('igdb').querySelectorAll('input[data-control="key"]')];
+  const submitParts = (a, b) => {
+    const [i1, i2] = parts();
+    i1.value = a; i2.value = b;
+    card('igdb').querySelector('form').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  };
+
+  it('shows two password boxes labelled Client ID and Client Secret', () => {
+    assert.equal(parts().length, 2);
+    assert.deepEqual(parts().map((i) => i.getAttribute('type')), ['password', 'password']);
+    const labels = [...card('igdb').querySelectorAll('label')].map((l) => l.textContent.trim());
+    assert.ok(labels.includes('Client ID') && labels.includes('Client Secret'), labels.join('|'));
+    assert.equal(card('openlibrary').querySelectorAll('input[type="password"]').length, 0);
+    assert.equal(card('igdb').querySelector('.service-status').textContent.replace('Status: ', '').trim(), 'Needs a key');
+  });
+
+  it('Save sends the two parts joined by a newline', async () => {
+    submitParts('  id  ', 'secret');
+    assert.deepEqual(pending[0].body, { key: 'id\nsecret' });
+    pending[0].resolve();
+    await tick();
+    assert.deepEqual(parts().map((i) => i.value), ['', ''], 'neither part is echoed');
+    assert.ok(parts().every((i) => (i.getAttribute('placeholder') || '').includes('Key saved')));
+    assert.equal(card('igdb').querySelector('.service-status').textContent.replace('Status: ', '').trim(), 'Ready');
+  });
+
+  it('one part alone sends nothing and says what is missing', async () => {
+    submitParts('id', '   ');
+    assert.equal(pending.length, 0);
+    assert.equal($('#error').hidden, false);
+    assert.equal($('#error').textContent, 'Fill in both the Client ID and the Client Secret.');
+    submitParts('', '');
+    assert.equal(pending.length, 0);
+  });
+
+  it('Remove sends a null key', async () => {
+    card('igdb').querySelector('button[data-action="remove"]').dispatchEvent(new win.Event('click', { bubbles: true }));
+    assert.deepEqual(pending[0].body, { key: null });
+    pending[0].resolve();
     await tick();
   });
 });

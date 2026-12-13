@@ -21,9 +21,11 @@ export const USER_AGENT = `VanillaPress/${version}`;
 
 /** An error whose message is safe to show the owner as it is. */
 export class LookupError extends Error {
-  constructor(message) {
+  /** @param {string} message @param {number} [status] the HTTP status, when the source answered with one */
+  constructor(message, status) {
     super(message);
     this.name = 'LookupError';
+    if (status !== undefined) this.status = status;
   }
 }
 
@@ -49,7 +51,7 @@ export async function getJson(url, { fetch: f = globalThis.fetch, timeoutMs = 80
       if (body !== undefined) init.body = body;
       res = await f(url, init);
       if (res.status === 404) return null;
-      if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`);
+      if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`, res.status);
       text = await res.text();
     } catch (err) {
       if (err instanceof LookupError) throw err;

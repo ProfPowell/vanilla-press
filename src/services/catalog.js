@@ -11,11 +11,13 @@ export const SERVICE_GROUPS = [
   { id: 'image-search', label: 'Image search' },
   { id: 'sound-video', label: 'Sound and video' },
   { id: 'ai', label: 'AI generation' },
+  { id: 'collection-lookups', label: 'Collection lookups' },
 ];
 
 /**
  * @typedef {{ id: string, label: string, group: string, needsKey: boolean,
- *   signupUrl: string|null, mode: 'copy'|'link', keyName?: string }} Service
+ *   signupUrl: string|null, mode: 'copy'|'link', keyName?: string, keyParts?: string[] }} Service
+ *   keyParts: a key made of several pasted parts (IGDB's Client ID and Client Secret), stored joined by a newline.
  *   keyName: what the service's own key page calls the key to paste (default 'API key').
  */
 
@@ -25,4 +27,7 @@ export const SERVICES = [
   { id: 'pexels', label: 'Pexels', group: 'image-search', needsKey: true, signupUrl: 'https://www.pexels.com/api/', mode: 'copy' },
   { id: 'pixabay', label: 'Pixabay', group: 'image-search', needsKey: true, signupUrl: 'https://pixabay.com/api/docs/', mode: 'copy' },
   { id: 'unsplash', label: 'Unsplash', group: 'image-search', needsKey: true, signupUrl: 'https://unsplash.com/developers', mode: 'link', keyName: 'Access Key' },
+  { id: 'openlibrary', label: 'Open Library', group: 'collection-lookups', needsKey: false, signupUrl: null, mode: 'link' },
+  { id: 'upcitemdb', label: 'UPCitemdb', group: 'collection-lookups', needsKey: false, signupUrl: null, mode: 'link' },
+  { id: 'igdb', label: 'IGDB', group: 'collection-lookups', needsKey: true, signupUrl: 'https://dev.twitch.tv/console/apps', mode: 'link', keyParts: ['Client ID', 'Client Secret'] },
 ];

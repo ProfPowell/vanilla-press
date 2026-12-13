@@ -74,3 +74,11 @@ test('servicesView: the key field is named as the service names it', () => {
   assert.equal(pexels.key.label, 'Pexels API key');
   assert.equal(legacy.key.label, 'Legacy API key');
 });
+
+test('servicesView: a key in parts lists the parts, one label each', () => {
+  const v = servicesView({ groups: [{ id: 'g', label: 'G', services: [
+    { id: 'igdb', label: 'IGDB', needsKey: true, hasKey: false, enabled: true, ready: false, signupUrl: 'https://x.test/', keyParts: ['Client ID', 'Client Secret'] },
+  ] }] });
+  assert.deepEqual(v.groups[0].services[0].key.parts, ['Client ID', 'Client Secret']);
+  assert.equal(row('pexels').key.parts, undefined);
+});

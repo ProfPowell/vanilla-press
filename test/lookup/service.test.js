@@ -1,0 +1,186 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createLookup } from '../../src/lookup/index.js';
+import { LookupError } from '../../src/lookup/http.js';
+import { updateService } from '../../src/services/store.js';
+
+const fx = (n) => readFileSync(new URL(`../fixtures/lookup/${n}`, import.meta.url), 'utf8');
+const img = (n) => new Uint8Array(readFileSync(new URL(`../fixtures/lookup/${n}`, import.meta.url)));
+const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+
+function setup({ igdbKey = true, routes = {}, now } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-lookup-'));
+  const env = { VP_CONFIG_DIR: dir };
+  if (igdbKey) updateService('igdb', { key: 'cid\nSECRET-xyz' }, env);
+  const calls = [];
+  const fetch = async (url, init) => {
+    url = String(url);
+    calls.push(url);
+    for (const [prefix, r] of Object.entries(routes)) {
+      if (url.startsWith(prefix)) return typeof r === 'function' ? r(url, init) : new Response(r);
+    }
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(fx('igdb-token.json'));
+    if (url.startsWith('https://api.igdb.com/')) return new Response(fx('igdb-zelda.json'));
+    if (url.startsWith('https://api.upcitemdb.com/')) return new Response(fx('upc-ok.json'));
+    if (url.includes('/api/books')) return new Response(fx('ol-books-isbn.json'));
+    if (url.includes('/search.json')) return new Response(fx('ol-search-hobbit.json'));
+    return new Response('nope', { status: 404 });
+  };
+  const clock = { t: 1_000_000 };
+  const lookup = createLookup({ env, fetch, now: now ?? (() => clock.t), timeoutMs: 8000 });
+  return { lookup, calls, clock, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('books: an ISBN looks up the book, and public matches hide the cover URL', async () => {
+  const s = setup();
+  const { matches, note } = await s.lookup.find('books', { query: '978-0-261-10334-4' });
+  assert.equal(note, undefined);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].source, 'openlibrary');
+  assert.equal(matches[0].hasCover, true);
+  assert.equal('coverUrl' in matches[0], false);
+  s.done();
+});
+
+test('books: a title searches; a 12-digit barcode has no book', async () => {
+  const s = setup();
+  const t = await s.lookup.find('books', { query: 'the hobbit' });
+  assert.ok(t.matches.length > 0);
+  assert.ok(s.calls.some((u) => u.includes('/search.json')));
+  const n = s.calls.length;
+  const u = await s.lookup.find('books', { query: '045496830434' });
+  assert.deepEqual(u, { matches: [], note: 'No book has that barcode; try the ISBN (it starts 978 or 979).' });
+  assert.equal(s.calls.length, n);
+  s.done();
+});
+
+test('games: a barcode goes through UPCitemdb then IGDB with the system', async () => {
+  const s = setup();
+  const { matches, note } = await s.lookup.find('games', { query: '045496830434' });
+  assert.equal(note, undefined);
+  assert.equal(matches[0].source, 'igdb');
+  assert.ok(s.calls.some((u) => u.startsWith('https://api.upcitemdb.com/')));
+  s.done();
+});
+
+test('games: a barcode with no IGDB key gives the UPCitemdb match and a note', async () => {
+  const s = setup({ igdbKey: false, routes: { 'https://api.upcitemdb.com/': JSON.stringify({ code: 'OK', items: [{ title: 'Earthbound - Super Nintendo', images: ['https://img.test/c.png'] }] }) } });
+  const { matches, note } = await s.lookup.find('games', { query: '045496830434' });
+  assert.equal(note, 'Add an IGDB key on the Services screen for system, genre, publisher and year.');
+  assert.equal(matches.length, 1);
+  const m = matches[0];
+  assert.equal(m.source, 'upcitemdb');
+  assert.equal(m.id, '045496830434');
+  assert.equal(m.title, 'Earthbound - Super Nintendo');
+  assert.equal(m.line, 'Super Nintendo');
+  assert.deepEqual(m.fields, {});
+  assert.deepEqual(m.lists, {});
+  assert.equal(m.hasCover, true);
+  assert.deepEqual(m.credit, { name: 'Earthbound - Super Nintendo', site: 'UPCitemdb', siteUrl: 'https://www.upcitemdb.com', url: 'https://www.upcitemdb.com/upc/045496830434' });
+  s.done();
+});
+
+test('games: key present but IGDB finds nothing gives the UPCitemdb match without a note', async () => {
+  const s = setup({ routes: { 'https://api.igdb.com/': '[]' } });
+  const { matches, note } = await s.lookup.find('games', { query: '045496830434' });
+  assert.equal(note, undefined);
+  assert.equal(matches[0].source, 'upcitemdb');
+  assert.equal(matches[0].hasCover, false);
+  s.done();
+});
+
+test('games: nothing from UPCitemdb either', async () => {
+  const s = setup({ routes: { 'https://api.upcitemdb.com/': JSON.stringify({ code: 'OK', items: [] }) } });
+  assert.deepEqual(await s.lookup.find('games', { query: '045496830434' }), { matches: [], note: 'Nothing found for that barcode; try the title.' });
+  s.done();
+});
+
+test('games: the daily limit propagates; a title without a key propagates IGDB\'s message', async () => {
+  const s = setup({ routes: { 'https://api.upcitemdb.com/': fx('upc-limit.json') } });
+  await assert.rejects(s.lookup.find('games', { query: '045496830434' }), /run out for today/);
+  s.done();
+  const k = setup({ igdbKey: false });
+  await assert.rejects(k.lookup.find('games', { query: 'zelda' }), /Add an IGDB key on the Services screen to search games by title/);
+  k.done();
+});
+
+test('games: a title searches IGDB; an ISBN is treated as a barcode', async () => {
+  const s = setup();
+  const t = await s.lookup.find('games', { query: 'zelda' });
+  assert.equal(t.matches[0].source, 'igdb');
+  assert.ok(!s.calls.some((u) => u.startsWith('https://api.upcitemdb.com/')));
+  await s.lookup.find('games', { query: '9780261103344' });
+  assert.ok(s.calls.some((u) => u.includes('upc=9780261103344')));
+  s.done();
+});
+
+test('find: input rules', async () => {
+  const s = setup();
+  const msg = 'Type an ISBN, barcode or title, or scan a barcode.';
+  await assert.rejects(s.lookup.find('books', {}), (e) => e instanceof LookupError && e.message === msg);
+  await assert.rejects(s.lookup.find('books', { query: 'x', image: new Uint8Array(1) }), (e) => e.message === msg);
+  await assert.rejects(s.lookup.find('books', { query: '9780261103345' }), (e) => e instanceof LookupError && /check digit/.test(e.message));
+  s.done();
+});
+
+test('find: a photo is read for its barcode; an unreadable photo says so', async () => {
+  const s = setup();
+  const r = await s.lookup.find('books', { image: img('isbn-9780261103344.jpg') });
+  assert.equal(r.matches[0].source, 'openlibrary');
+  await assert.rejects(s.lookup.find('books', { image: img('no-barcode.jpg') }), (e) => e instanceof LookupError && e.message === "Couldn't read a barcode in that photo. Try again closer, in good light, or type the number.");
+  const g = await s.lookup.find('games', { image: img('upc-045496830434.jpg') });
+  assert.ok(g.matches.length > 0);
+  s.done();
+});
+
+test('a source answering garbage or timing out gives its message', async () => {
+  const s = setup({ routes: { 'https://openlibrary.org/': '<html>oops</html>' } });
+  await assert.rejects(s.lookup.find('books', { query: '9780261103344' }), (e) => e instanceof LookupError && /^Open Library sent something unexpected/.test(e.message));
+  s.done();
+  const dir = mkdtempSync(join(tmpdir(), 'vp-lookup-'));
+  const hang = createLookup({ env: { VP_CONFIG_DIR: dir }, fetch: () => new Promise(() => {}), timeoutMs: 50 });
+  const t0 = Date.now();
+  await assert.rejects(hang.find('books', { query: 'hobbit' }), (e) => e instanceof LookupError && /^Open Library didn't answer/.test(e.message));
+  assert.ok(Date.now() - t0 < 2000);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a repeated query hits the cache; it expires after 30 minutes', async () => {
+  const s = setup();
+  await s.lookup.find('books', { query: 'The  Hobbit' });
+  const n = s.calls.length;
+  await s.lookup.find('books', { query: ' the hobbit ' });
+  assert.equal(s.calls.length, n);
+  s.clock.t += 31 * 60_000;
+  await s.lookup.find('books', { query: 'the hobbit' });
+  assert.equal(s.calls.length, n + 1);
+  s.done();
+});
+
+test('cover(): bytes, type from the file, credit; only for a match this lookup produced', async () => {
+  const s = setup({ routes: { 'https://covers.openlibrary.org/': () => new Response(PNG, { headers: { 'content-type': 'text/html' } }) } });
+  const { matches } = await s.lookup.find('books', { query: '9780261103344' });
+  const c = await s.lookup.cover(matches[0].source, matches[0].id);
+  assert.equal(c.type, 'image/png');
+  assert.deepEqual([...c.bytes], [...PNG]);
+  assert.equal(c.credit.site, 'Open Library');
+  assert.equal(await s.lookup.cover('openlibrary', 'forged'), null);
+  assert.equal(await s.lookup.cover('nope', 'x'), null);
+  s.clock.t += 31 * 60_000;
+  assert.equal(await s.lookup.cover(matches[0].source, matches[0].id), null);
+  s.done();
+});
+
+test('cover(): not an image, or too big, is null', async () => {
+  const s = setup({ routes: { 'https://covers.openlibrary.org/': '<html>not an image</html>' } });
+  const { matches } = await s.lookup.find('books', { query: '9780261103344' });
+  assert.equal(await s.lookup.cover(matches[0].source, matches[0].id), null);
+  s.done();
+  const big = setup({ routes: { 'https://covers.openlibrary.org/': () => new Response(new Uint8Array(26_214_401)) } });
+  const r = await big.lookup.find('books', { query: '9780261103344' });
+  assert.equal(await big.lookup.cover(r.matches[0].source, r.matches[0].id), null);
+  big.done();
+});

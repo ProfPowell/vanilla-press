@@ -42,17 +42,26 @@ export class LookupError extends Error {
 export async function getJson(url, { fetch: f = globalThis.fetch, timeoutMs = 8000, headers = {}, source = 'The lookup service', method = 'GET', body } = {}) {
   const tail = 'try again or fill it in by hand.';
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let timer;
+  const timedOut = new Promise((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(new Error('timeout')); }, timeoutMs); });
+  timedOut.catch(() => {});
   try {
     let res;
     let text;
     try {
       const init = { method, headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...headers }, signal: ctl.signal };
       if (body !== undefined) init.body = body;
-      res = await f(url, init);
-      if (res.status === 404) return null;
-      if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`, res.status);
-      text = await res.text();
+      const work = (async () => {
+        const r = await f(url, init);
+        if (r.status === 404) return null;
+        if (!r.ok) throw new LookupError(`${source} had a problem (${r.status}); ${tail}`, r.status);
+        return { r, t: await r.text() };
+      })();
+      work.catch(() => {});
+      const got = await Promise.race([work, timedOut]);
+      if (got === null) return null;
+      res = got.r;
+      text = got.t;
     } catch (err) {
       if (err instanceof LookupError) throw err;
       throw new LookupError(`${source} didn't answer; ${tail}`);
@@ -62,6 +71,39 @@ export async function getJson(url, { fetch: f = globalThis.fetch, timeoutMs = 80
     } catch {
       throw new LookupError(`${source} sent something unexpected; ${tail}`);
     }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetch raw bytes (a cover image) with the same timeout and plain messages as getJson.
+ * Resolves null on 404. Gives up on a body larger than maxBytes (resolves null).
+ * @param {string} url
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, source?: string, maxBytes?: number }} [opts]
+ * @returns {Promise<Uint8Array|null>}
+ */
+export async function getBytes(url, { fetch: f = globalThis.fetch, timeoutMs = 8000, source = 'The lookup service', maxBytes = Infinity } = {}) {
+  const tail = 'try again or fill it in by hand.';
+  const ctl = new AbortController();
+  let timer;
+  const timedOut = new Promise((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(new Error('timeout')); }, timeoutMs); });
+  timedOut.catch(() => {});
+  try {
+    const work = (async () => {
+      const res = await f(url, { method: 'GET', headers: { 'User-Agent': USER_AGENT }, signal: ctl.signal });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`, res.status);
+      const len = Number(res.headers?.get?.('content-length'));
+      if (Number.isFinite(len) && len > maxBytes) return null;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return bytes.length > maxBytes ? null : bytes;
+    })();
+    work.catch(() => {});
+    return await Promise.race([work, timedOut]);
+  } catch (err) {
+    if (err instanceof LookupError) throw err;
+    throw new LookupError(`${source} didn't answer; ${tail}`);
   } finally {
     clearTimeout(timer);
   }

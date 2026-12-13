@@ -88,7 +88,7 @@ test('igdb search sends the query and maps matches', async () => {
   assert.equal(call.init.headers['Client-ID'], 'cid');
   assert.equal(call.init.headers.Authorization, 'Bearer tok123');
   assert.ok(call.init.body.includes('search "zelda";'));
-  assert.ok(call.init.body.includes('fields name,first_release_date,platforms.name,platforms.abbreviation,genres.name,involved_companies.company.name,involved_companies.publisher,involved_companies.developer,cover.image_id;'));
+  assert.ok(call.init.body.includes('fields name,first_release_date,platforms.name,platforms.abbreviation,genres.name,involved_companies.company.name,involved_companies.publisher,involved_companies.developer,cover.image_id,slug;'));
   assert.ok(call.init.body.includes('limit 10;'));
   const tok = tokenCalls(f)[0];
   assert.equal(tok.init.method, 'POST');

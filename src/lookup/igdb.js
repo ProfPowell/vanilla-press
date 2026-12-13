@@ -3,7 +3,7 @@ import { getJson, LookupError } from './http.js';
 const SOURCE = 'IGDB';
 const TOKEN_URL = 'https://id.twitch.tv/oauth2/token';
 const GAMES_URL = 'https://api.igdb.com/v4/games';
-const FIELDS = 'name,first_release_date,platforms.name,platforms.abbreviation,genres.name,involved_companies.company.name,involved_companies.publisher,involved_companies.developer,cover.image_id';
+const FIELDS = 'name,first_release_date,platforms.name,platforms.abbreviation,genres.name,involved_companies.company.name,involved_companies.publisher,involved_companies.developer,cover.image_id,slug';
 const SKEW_MS = 60_000;
 
 /**

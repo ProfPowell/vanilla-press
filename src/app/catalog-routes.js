@@ -14,7 +14,7 @@ import { sendJson } from '../server/router.js';
 import { validAccess } from '../schema/content-schema.js';
 import {
   ChoiceInUseError, addChoice, renameChoice, removeChoice, validateDesign, validateItem, isSlug,
-  MAX_CHOICE_LABEL,
+  MAX_CHOICE_LABEL, siblingNamed, parentOf,
 } from '../catalogs/model.js';
 import { TEMPLATES, designFromTemplate } from '../catalogs/templates.js';
 import { AGENCIES } from '../catalogs/grading.js';
@@ -273,6 +273,9 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     const { listId, parentId = null, label } = body(req);
     needList(catalog, listId);
     const name = needLabel(label);
+    // A name already there (any capitals) is that choice: the phone's "+ New…" picks it, no twin.
+    const twin = siblingNamed(catalog.design, listId, parentId, name);
+    if (twin) return sendJson(res, 200, { design: catalog.design, id: twin.id, existing: true });
     const { design, id } = addChoice(catalog.design, listId, parentId, name);
     saveDesign(catalog, design);
     sendJson(res, 200, { design, id });
@@ -282,7 +285,10 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     const catalog = need(req.params.id);
     const { listId, label } = body(req);
     needList(catalog, listId);
-    const design = renameChoice(catalog.design, listId, req.params.choiceId, needLabel(label));
+    const name = needLabel(label);
+    const twin = siblingNamed(catalog.design, listId, parentOf(catalog.design, listId, req.params.choiceId), name, req.params.choiceId);
+    if (twin) throw new HttpError(409, `There is already a \u201c${twin.label}\u201d here. Use that one, or choose another name.`);
+    const design = renameChoice(catalog.design, listId, req.params.choiceId, name);
     saveDesign(catalog, design);
     sendJson(res, 200, { design });
   }));

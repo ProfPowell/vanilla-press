@@ -22,6 +22,32 @@ export class ChoiceInUseError extends Error {
 /** The longest a category (choice) name may be, in characters. */
 export const MAX_CHOICE_LABEL = 50;
 
+/** A choice name as it compares with its neighbours: trimmed, any capitals. */
+const choiceKey = (label) => String(label ?? '').trim().toLocaleLowerCase();
+
+/**
+ * The choice beside where `label` would go (under `parentId`, or at the top of the list for
+ * null) that already has that name, in any capitals; `exceptId` is left out (a rename).
+ * @returns {Object|null}
+ */
+export function siblingNamed(design, listId, parentId, label, exceptId = null) {
+  const list = design?.lists?.find((l) => l.id === listId);
+  if (!list) return null;
+  let siblings = list.choices ?? [];
+  if (parentId != null) {
+    const trail = findPath(design, listId, parentId);
+    siblings = trail ? trail[trail.length - 1].children ?? [] : [];
+  }
+  const key = choiceKey(label);
+  return siblings.find((c) => c.id !== exceptId && choiceKey(c.label) === key) ?? null;
+}
+
+/** The id of the choice holding `choiceId` (null at the top of its list). */
+export function parentOf(design, listId, choiceId) {
+  const trail = findPath(design, listId, choiceId);
+  return trail && trail.length > 1 ? trail[trail.length - 2].id : null;
+}
+
 /**
  * A new id: prefix + '_' + 10 random base36 characters.
  * @param {'cat'|'item'|'f'|'l'|'c'} prefix
@@ -109,13 +135,18 @@ export function validateDesign(design) {
       errors.push(`${name}: a choice field needs options`);
     }
   }
-  const walk = (choices, listLabel) => {
+  const walk = (choices, listLabel, where = listLabel) => {
     if (!Array.isArray(choices)) { errors.push(`${listLabel}: choices must be an array`); return; }
+    const names = new Map();
     for (const c of choices) {
       claim(c?.id, 'Choice');
+      // Side by side, two names that differ only in capitals or spaces would be one category twice.
+      const key = choiceKey(c?.label);
+      if (key && names.has(key)) errors.push(`${where}: \u201c${names.get(key)}\u201d and \u201c${String(c.label).trim()}\u201d are the same name; keep one`);
+      else if (key) names.set(key, String(c.label).trim());
       if (!c?.label) errors.push(`${listLabel}: a choice needs a label`);
       else if (String(c.label).trim().length > MAX_CHOICE_LABEL) errors.push(`${listLabel}: keep a choice name to ${MAX_CHOICE_LABEL} characters ("${String(c.label).slice(0, 20)}…")`);
-      walk(c?.children ?? [], listLabel);
+      walk(c?.children ?? [], listLabel, `${where} > ${String(c?.label ?? '').trim()}`);
     }
   };
   if (!Array.isArray(design.lists)) errors.push('Design needs a lists array');

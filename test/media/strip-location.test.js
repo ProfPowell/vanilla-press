@@ -122,3 +122,89 @@ test('other files come back unchanged', () => {
   const pdf = u8(ascii('%PDF-1.7 GPSLatitude'));
   assert.equal(stripLocation(pdf), pdf);
 });
+
+// --- MP4 (and M4V, M4A) and AVIF: ISO base media boxes ---
+const box = (type, ...payload) => {
+  const body = u8(...payload);
+  const t = typeof type === 'string' ? (type.startsWith('©') ? [0xa9, ...ascii(type.slice(1))] : ascii(type)) : type;
+  return u8(be32(8 + body.length), t, body);
+};
+const full = (type, version, ...payload) => box(type, [version, 0, 0, 0], ...payload);
+const PLACE = '+37.3317-122.0302+000.000/';
+const XMP_UUID = [0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac];
+
+function mp4() {
+  const key = (name) => u8(be32(8 + name.length), ascii('mdta'), ascii(name));
+  const dataBox = (text) => box('data', be32(1), be32(0), ascii(text));
+  return u8(
+    box('ftyp', ascii('isom'), be32(512), ascii('isommp41')),
+    box('moov',
+      box('mvhd', u8(Array(8).fill(1))),
+      box('udta', box('©xyz', be16(PLACE.length), be16(0x15c7), ascii(PLACE)), box('XMP_', ascii('<x:xmpmeta>GPSLatitude 37</x:xmpmeta>'))),
+      box('meta', box('hdlr', u8(Array(8).fill(0)), ascii('mdta')),
+        full('keys', 0, be32(3), key('com.apple.quicktime.location.ISO6709'), key('com.apple.quicktime.make'), key('location')),
+        box('ilst', box(be32(1), dataBox(PLACE)), box(be32(2), dataBox('Apple')), box(be32(3), dataBox(`${PLACE}x`)))),
+      box('trak', box('tkhd', u8(Array(8).fill(2))), box('udta', box('loci', ascii('Home, Springfield'))))),
+    box('uuid', XMP_UUID, ascii('<x:xmpmeta>exif:GPSLongitude</x:xmpmeta>')),
+    box('mdat', ascii('VIDEOFRAMES')),
+  );
+}
+
+test('MP4: QuickTime, Apple and 3GPP places and XMP are blanked in place; size, make and frames are kept', () => {
+  const input = mp4();
+  const out = stripLocation(input);
+  assert.equal(out.length, input.length, 'same size: no offset in the file moves');
+  for (const text of ['+37.3317', 'GPSLatitude', 'GPSLongitude', 'Springfield', 'ISO6709', '©xyz']) assert.equal(has(out, text), false, text);
+  for (const text of ['Apple', 'VIDEOFRAMES', 'isommp41', 'mvhd', 'tkhd', 'quicktime.make']) assert.equal(has(out, text), true, text);
+  assert.ok(Buffer.from(out).subarray(out.length - 11).equals(Buffer.from('VIDEOFRAMES')));
+  assert.equal(has(input, '+37.3317'), true, 'the input is left as it was');
+  assert.equal(inspectFile(out, 'a.mp4')?.mime, 'video/mp4');
+});
+
+test('MP4 without a place comes back as the same bytes; a broken one never throws', () => {
+  const plain = u8(box('ftyp', ascii('isom'), be32(0)), box('moov', box('mvhd', u8([1, 2]))), box('mdat', ascii('x')));
+  assert.equal(stripLocation(plain), plain);
+  const input = mp4();
+  for (let n = 9; n < input.length; n += 13) assert.doesNotThrow(() => stripLocation(input.subarray(0, n)));
+});
+
+function avif({ version = 0 } = {}) {
+  const exif = u8([0, 0, 0, 6], ascii('Exif'), [0, 0], ascii('MM'), [0, 42, 0, 0, 0, 8], ascii('GPSLatitude 37'));
+  const xmp = ascii('<x:xmpmeta>GPSLongitude</x:xmpmeta>');
+  const image = ascii('AV1DATA');
+  const infe = (id, type, extra = []) => full('infe', 2, be16(id), be16(0), ascii(type), [0], extra);
+  const ftyp = box('ftyp', ascii('avif'), be32(0), ascii('mif1avif'));
+  const metaFor = (offsets) => {
+    const ids = [[1, offsets[0], image.length], [2, offsets[1], exif.length], [3, offsets[2], xmp.length]];
+    const items = ids.map(([id, off, len]) => u8(be16(id), version ? be16(0) : [], be16(0), be16(1), be32(off), be32(len)));
+    return full('meta', 0,
+      box('hdlr', u8(Array(8).fill(0)), ascii('pict'), u8(Array(13).fill(0))),
+      full('iinf', 0, be16(3), infe(1, 'av01'), infe(2, 'Exif'), infe(3, 'mime', [...ascii('application/rdf+xml'), 0])),
+      full('iloc', version, [0x44, 0x00], be16(3), ...items));
+  };
+  const metaLen = metaFor([0, 0, 0]).length;
+  const start = ftyp.length + metaLen + 8;
+  return u8(ftyp, metaFor([start, start + image.length, start + image.length + exif.length]), box('mdat', image, exif, xmp));
+}
+
+test('AVIF: the Exif and XMP items are blanked where the item locations say; the image is kept', () => {
+  for (const version of [0, 1]) {
+    const input = avif({ version });
+    const out = stripLocation(input);
+    assert.equal(out.length, input.length);
+    for (const text of ['GPSLatitude', 'GPSLongitude']) assert.equal(has(out, text), false, `${text} (iloc v${version})`);
+    assert.equal(has(out, 'AV1DATA'), true);
+    assert.equal(inspectFile(out, 'a.avif')?.mime, 'image/avif');
+    // The Exif item stays a valid, empty Exif block (decoders such as libavif check it).
+    const exifStart = Buffer.from(input).indexOf(Buffer.from([0, 0, 0, 6, 0x45]));
+    assert.deepEqual([...out.subarray(exifStart, exifStart + 24)], [0, 0, 0, 6, ...ascii('Exif'), 0, 0, ...ascii('MM'), 0, 42, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]);
+  }
+});
+
+test('a Node Buffer passed in is never changed: the result is a copy', () => {
+  const input = Buffer.from(mp4());
+  const before = Buffer.from(input);
+  const out = stripLocation(input);
+  assert.equal(has(out, '+37.3317'), false);
+  assert.ok(input.equals(before), 'the caller’s buffer still holds what it held');
+});

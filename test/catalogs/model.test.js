@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  newId, slugify, uniqueSlug, validateDesign, MAX_CHOICE_LABEL, validateItem, effectiveLevel,
+  newId, slugify, uniqueSlug, validateDesign, MAX_CHOICE_LABEL, siblingNamed, validateItem, effectiveLevel,
   findChoice, ancestorIds, addChoice, renameChoice, removeChoice, ChoiceInUseError,
 } from '../../src/catalogs/model.js';
 
@@ -95,6 +95,25 @@ test('validateDesign: a choice name is at most MAX_CHOICE_LABEL (50) characters'
   const long = coins();
   long.lists[0].choices[0].label = 'x'.repeat(51);
   assert.ok(validateDesign(long).some((m) => /50 characters/.test(m)));
+});
+
+test('validateDesign: two choices side by side may not share a name, whatever the capitals', () => {
+  const d = coins();
+  d.lists[0].choices[0].children.push({ id: 'c_lin2', label: ' lincoln ', children: [] });
+  assert.ok(validateDesign(d).some((m) => /Lincoln/.test(m) && /1¢/.test(m)), validateDesign(d).join(' | '));
+  const elsewhere = coins();
+  elsewhere.lists[0].choices[1].children.push({ id: 'c_lin5', label: 'Lincoln', children: [] });
+  assert.deepEqual(validateDesign(elsewhere), [], 'the same name under another parent is fine');
+  const top = coins();
+  top.lists[0].choices.push({ id: 'c_x', label: '5¢', children: [] });
+  assert.ok(validateDesign(top).some((m) => /5¢/.test(m)));
+});
+
+test('siblingNamed finds a choice beside the new one by name, any capitals', () => {
+  assert.equal(siblingNamed(coins(), 'l_den', 'c_1', 'LINCOLN')?.id, 'c_lin');
+  assert.equal(siblingNamed(coins(), 'l_den', null, ' 5¢ ')?.id, 'c_5');
+  assert.equal(siblingNamed(coins(), 'l_den', null, 'Lincoln'), null, 'only the same parent counts');
+  assert.equal(siblingNamed(coins(), 'l_den', 'c_1', 'lincoln', 'c_lin'), null, 'a choice is not its own rival');
 });
 
 test('validateDesign', () => {

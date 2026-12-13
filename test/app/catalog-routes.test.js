@@ -100,6 +100,23 @@ describe('catalog routes', () => {
     assert.equal((await api('/catalogs', { method: 'POST', body: { title: 'Good art', template: 'art', section: 'art' } })).data.section, 'art');
   });
 
+  it('choices: a name already beside it (any capitals) gives that choice back; a rename onto one is 409', async () => {
+    const cat = await makeCatalog({ title: 'Same names', template: 'retro-games' });
+    const list = cat.design.lists[0];
+    const first = list.choices[0];
+    const again = await api(`/catalogs/${cat.id}/choices`, { method: 'POST', body: { listId: list.id, parentId: null, label: `  ${first.label.toUpperCase()} ` } });
+    assert.equal(again.status, 200);
+    assert.equal(again.data.id, first.id);
+    assert.equal(again.data.existing, true);
+    assert.equal(again.data.design.lists[0].choices.length, list.choices.length, 'nothing added');
+    const second = list.choices[1];
+    const clash = await api(`/catalogs/${cat.id}/choices/${second.id}`, { method: 'PUT', body: { listId: list.id, label: first.label.toLowerCase() } });
+    assert.equal(clash.status, 409);
+    assert.match(clash.data.error, new RegExp(first.label));
+    const recase = await api(`/catalogs/${cat.id}/choices/${first.id}`, { method: 'PUT', body: { listId: list.id, label: first.label.toLowerCase() } });
+    assert.equal(recase.status, 200, 'changing only the capitals of its own name is fine');
+  });
+
   it('choices: add, rename, remove; in use is 409 with count', async () => {
     const cat = await makeCatalog({ title: 'Choices', template: 'retro-games' });
     const listId = cat.design.lists[0].id;

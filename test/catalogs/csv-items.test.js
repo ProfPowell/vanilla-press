@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { csvColumns, exportRows, autoMapping, planImport, addChoicePaths } from '../../src/catalogs/csv-items.js';
 import { AGENCIES } from '../../src/catalogs/grading.js';
-import { findChoice } from '../../src/catalogs/model.js';
+import { findChoice, validateDesign } from '../../src/catalogs/model.js';
 
 const coins = () => ({
   fields: [
@@ -150,6 +150,7 @@ test('unknown category paths are offered as new choices, once each; the rows use
   assert.deepEqual(p.newChoices.map((c) => c.path.join(' > ')), ['5¢ > Jefferson', '10¢ > Mercury']);
   assert.equal(p.rows[0].action, 'create');
   const design = addChoicePaths(coins(), p.newChoices);
+  assert.deepEqual(validateDesign(design), [], 'no two names side by side differ only in capitals');
   const again = planImport({ ...ctx(), design, rows: [['Title', 'Denomination'], ['A', '5¢ > Jefferson; 1¢ > Lincoln'], ['C', '10¢ > Mercury']], mapping: ['title', 'list:l_den'] });
   assert.deepEqual(again.newChoices, []);
   const [jeff, lin] = again.rows[0].values.categories.l_den;

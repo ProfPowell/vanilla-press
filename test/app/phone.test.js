@@ -183,7 +183,7 @@ describe('phone addresses', () => {
 const lookedUp = [];
 const phoneLookup = {
   async find(kind, input) { lookedUp.push({ kind, input }); return { matches: [{ source: 'igdb', id: '7', title: 'Zelda', line: 'NES', hasCover: true, fields: {}, lists: {}, credit: {} }] }; },
-  async cover(source, id) { return source === 'igdb' && id === '7' ? { bytes: new Uint8Array(PNG), type: 'image/png', credit: {} } : null; },
+  async cover(source, id) { return source === 'igdb' && id === '7' ? { bytes: new Uint8Array(PNG), type: 'image/png', credit: {} } : { expired: true }; },
 };
 
 describe('phone capture end to end', () => {

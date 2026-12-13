@@ -32,6 +32,11 @@ function looksLikeSvg(b) {
   return /^<svg[\s>/]/.test(s);
 }
 
+/** True for a HEIC/HEIF photo (an iPhone's default), which this app cannot read. */
+export function isHeic(bytes) {
+  return bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp' && NOT_SUPPORTED_BRANDS.has(ascii(bytes, 8, 4).toLowerCase());
+}
+
 export function sniffType(bytes, filename = '') {
   const b = bytes;
   const ext = extOf(filename);

@@ -191,7 +191,8 @@ export function fillFromMatch(design, draft, match) {
         filled.push(list.label);
       }
       for (const n of ambiguous) once(unsure, n);
-      for (const n of missing) once(notInLists, n);
+      // A book's subjects are many and loose; only genres that match a choice are used.
+      if (!(match?.source === 'openlibrary' && list.label === 'Genre')) for (const n of missing) once(notInLists, n);
     }
   }
 

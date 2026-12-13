@@ -436,7 +436,11 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
 
   /** A LookupError as a response: the owner's input is a 400, an outside source failing a 502. */
   const lookupFailure = (err) => {
-    if (!(err instanceof LookupError)) throw err;
+    if (!(err instanceof LookupError)) {
+      // Name and message only: no stack, and nothing else that might carry a key.
+      console.error(`Lookup error: ${err?.name}: ${err?.message}`);
+      throw new HttpError(502, 'That lookup failed. Try again.');
+    }
     throw new HttpError(err.kind === 'input' ? 400 : 502, err.message);
   };
 
@@ -478,7 +482,8 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     try {
       cover = await lookup.cover(req.params.source, req.params.matchId);
     } catch (err) { lookupFailure(err); }
-    if (!cover) throw new HttpError(410, 'Look it up again; that result has expired.');
+    if (cover?.expired) throw new HttpError(410, 'Look it up again; that result has expired.');
+    if (!cover) throw new HttpError(502, "That cover couldn't be fetched.");
     const bytes = Buffer.from(cover.bytes);
     res.writeHead(200, {
       'Content-Type': cover.type,

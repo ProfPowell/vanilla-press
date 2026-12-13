@@ -30,7 +30,9 @@ describe('collection lookup routes', () => {
     async cover(source, mid) {
       calls.push({ cover: [source, mid] });
       if (source === 'openlibrary' && mid === 'OL1M') return { bytes: new Uint8Array(PNG), type: 'image/png', credit: {} };
-      return null;
+      if (mid === 'BROKEN') return null;
+      if (mid === 'BOOM') throw new Error('kaboom with detail');
+      return { expired: true };
     },
   };
 
@@ -102,6 +104,33 @@ describe('collection lookup routes', () => {
     assert.equal(down.status, 502);
     assert.match(down.data.error, /Open Library/);
     behave = null;
+  });
+
+  it('an unexpected error is a plain 502 and is logged without more than its name and message', async () => {
+    const logged = [];
+    const orig = console.error;
+    console.error = (...a) => logged.push(a);
+    try {
+      behave = () => { throw new TypeError('secret detail at /Users/x/file.js'); };
+      const r = await post(`/catalogs/${books.id}/lookup`, { query: 'dune' });
+      assert.equal(r.status, 502);
+      assert.deepEqual(r.data, { error: 'That lookup failed. Try again.' });
+      const c = await fetch(url(`/catalogs/${books.id}/lookup/cover/openlibrary/BOOM`));
+      assert.equal(c.status, 502);
+      assert.deepEqual(await c.json(), { error: 'That lookup failed. Try again.' });
+    } finally { console.error = orig; behave = null; }
+    assert.ok(logged.length >= 2);
+    for (const line of logged) assert.ok(!line.some((x) => typeof x === 'object' && x && x.stack), 'no stack is logged');
+    assert.match(String(logged[0].join(' ')), /TypeError/);
+  });
+
+  it('a cover that is known but cannot be fetched is 502; an unknown or expired one is 410', async () => {
+    const broken = await fetch(url(`/catalogs/${books.id}/lookup/cover/openlibrary/BROKEN`));
+    assert.equal(broken.status, 502);
+    assert.deepEqual(await broken.json(), { error: "That cover couldn't be fetched." });
+    const gone = await fetch(url(`/catalogs/${books.id}/lookup/cover/openlibrary/NOPE`));
+    assert.equal(gone.status, 410);
+    assert.deepEqual(await gone.json(), { error: 'Look it up again; that result has expired.' });
   });
 
   it('a collection with no lookup is a 409', async () => {

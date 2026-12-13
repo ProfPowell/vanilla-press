@@ -1,6 +1,7 @@
 import { getJson, LookupError } from './http.js';
 
-const SOURCE = 'IGDB';
+const SOURCE = 'The game database';
+const NAME = 'IGDB';
 const TOKEN_URL = 'https://id.twitch.tv/oauth2/token';
 const GAMES_URL = 'https://api.igdb.com/v4/games';
 const FIELDS = 'name,first_release_date,platforms.name,platforms.abbreviation,genres.name,involved_companies.company.name,involved_companies.publisher,involved_companies.developer,cover.image_id,slug';
@@ -49,7 +50,7 @@ function toMatch(g) {
     coverUrl: g.cover?.image_id ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${g.cover.image_id}.jpg` : null,
     fields,
     lists,
-    credit: { name: SOURCE, site: SOURCE, siteUrl: 'https://www.igdb.com', url: g.slug ? `https://www.igdb.com/games/${g.slug}` : 'https://www.igdb.com' },
+    credit: { name: NAME, site: NAME, siteUrl: 'https://www.igdb.com', url: g.slug ? `https://www.igdb.com/games/${g.slug}` : 'https://www.igdb.com' },
   };
 }
 
@@ -65,9 +66,17 @@ export function createIgdb({ fetch, now = Date.now, timeoutMs, credentials }) {
   async function getToken(c) {
     if (token && token.clientId === c.clientId && now() < token.expiresAt) return token.value;
     const body = new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'client_credentials' }).toString();
-    const data = await getJson(TOKEN_URL, {
-      fetch, timeoutMs, source: SOURCE, method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    });
+    let data;
+    try {
+      data = await getJson(TOKEN_URL, {
+        fetch, timeoutMs, source: SOURCE, method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
+    } catch (err) {
+      if (err instanceof LookupError && [400, 401, 403].includes(err.status)) {
+        throw new LookupError('The game database key on the Services screen was refused; check the Client ID and Client Secret.');
+      }
+      throw err;
+    }
     if (!data || typeof data.access_token !== 'string' || !data.access_token) {
       throw new LookupError(`${SOURCE} sent something unexpected; try again or fill it in by hand.`);
     }
@@ -83,7 +92,7 @@ export function createIgdb({ fetch, now = Date.now, timeoutMs, credentials }) {
    */
   async function search(text, { system } = {}) {
     const c = credentials();
-    if (!c) throw new LookupError('Add an IGDB key on the Services screen to search games by title.');
+    if (!c) throw new LookupError('Add a game database (IGDB) key on the Services screen to search games by title.');
     let body = `search ${literal(text)}; fields ${FIELDS};`;
     if (system) body += ` where platforms.abbreviation = ${literal(system)} | platforms.name ~ *${literal(system)}*;`;
     body += ' limit 10;';

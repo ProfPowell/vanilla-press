@@ -32,7 +32,7 @@ test('empty draft + match fills title and fields in design order', () => {
   assert.deepEqual(r.draft.categories[lid(d, 'Genre')], [cid(d, 'Genre', 'Fantasy')]);
   assert.deepEqual(r.draft.photos, ['p']);
   assert.deepEqual(r.filled, ['Title', 'Author', 'ISBN', 'Publisher', 'Binding', 'Year', 'Genre']);
-  assert.deepEqual(r.notInLists, ['Dragons']);
+  assert.deepEqual(r.notInLists, [], 'book subjects are not reported');
   assert.deepEqual(draft, { title: '', fields: {}, categories: {}, photos: ['p'] });
 });
 
@@ -65,7 +65,7 @@ test('a choice field is set only to one of its options', () => {
 
 test('games: aliases pick the deepest System choice', () => {
   const d = designFromTemplate('retro-games');
-  const m = { ...hobbit, fields: {}, lists: { System: ['Nintendo Entertainment System', 'NES'], Genre: ['Metroidvania', 'platform'] } };
+  const m = { ...hobbit, source: 'igdb', fields: {}, lists: { System: ['Nintendo Entertainment System', 'NES'], Genre: ['Metroidvania', 'platform'] } };
   const r = fillFromMatch(d, { title: '', fields: {}, categories: {} }, m);
   assert.deepEqual(r.draft.categories[lid(d, 'System')], [cid(d, 'System', 'NES')]);
   assert.deepEqual(r.draft.categories[lid(d, 'Genre')], [cid(d, 'Genre', 'Platformer')]);

@@ -51,15 +51,19 @@ const LIMIT = 'The free barcode lookup has run out for today; search by title in
 test('gameByUpc: EXCEED_LIMIT body, TOO_FAST body and HTTP 429 say the lookup ran out', async () => {
   for (const f of [
     routed(() => fx('upc-limit.json')),
-    routed(() => ({ code: 'TOO_FAST', message: 'slow' })),
     routed(() => [fx('upc-limit.json'), 429]),
   ]) {
     await assert.rejects(gameByUpc('045496830434', { fetch: f }), (e) => e instanceof LookupError && e.message === LIMIT);
   }
 });
 
+test('gameByUpc: TOO_FAST says to wait a minute; the daily limit keeps its message', async () => {
+  const busy = 'The barcode lookup is busy; wait a minute and scan again.';
+  await assert.rejects(gameByUpc('045496830434', { fetch: routed(() => ({ code: 'TOO_FAST', message: 'slow' })) }), (e) => e instanceof LookupError && e.message === busy);
+});
+
 test('gameByUpc: other failures keep the source message', async () => {
-  await assert.rejects(gameByUpc('045496830434', { fetch: routed(() => ['x', 500]) }), /UPCitemdb had a problem \(500\)/);
+  await assert.rejects(gameByUpc('045496830434', { fetch: routed(() => ['x', 500]) }), /The barcode lookup had a problem \(500\)/);
 });
 
 test('cleanProductName strips the system, condition and edition notes', () => {
@@ -152,7 +156,7 @@ test('a 401 drops the token and retries once', async () => {
 test('no credentials is a plain message and no call', async () => {
   const f = igdbFetch();
   await assert.rejects(createIgdb({ fetch: f, credentials: () => null }).search('zelda'),
-    (e) => e instanceof LookupError && e.message === 'Add an IGDB key on the Services screen to search games by title.');
+    (e) => e instanceof LookupError && e.message === 'Add a game database (IGDB) key on the Services screen to search games by title.');
   assert.equal(f.calls.length, 0);
 });
 
@@ -178,4 +182,17 @@ test('igdbCredentials splits the stored key', () => {
   assert.equal(igdbCredentials(null), null);
   assert.equal(igdbCredentials('onlyone'), null);
   assert.equal(igdbCredentials('id\n'), null);
+});
+
+test('a refused game database key is named plainly', async () => {
+  for (const status of [400, 401, 403]) {
+    const f = routed((url) => (url.startsWith('https://id.twitch.tv/') ? ['{"message":"invalid client"}', status] : []));
+    await assert.rejects(createIgdb({ fetch: f, credentials: creds }).search('zelda'),
+      (e) => e instanceof LookupError && e.message === 'The game database key on the Services screen was refused; check the Client ID and Client Secret.', String(status));
+  }
+});
+
+test('game database messages use the plain name', async () => {
+  const f = routed((url) => (url.startsWith('https://id.twitch.tv/') ? fx('igdb-token.json') : ['x', 500]));
+  await assert.rejects(createIgdb({ fetch: f, credentials: creds }).search('zelda'), (e) => /^The game database had a problem \(500\)/.test(e.message));
 });

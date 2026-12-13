@@ -77,6 +77,7 @@ function stateOf(service, stored) {
     enabled,
     ready: enabled && (!service.needsKey || hasKey),
     signupUrl: service.signupUrl,
+    hint: service.hint ?? null,
     keyName: service.needsKey ? (service.keyName ?? 'API key') : null,
     keyParts: service.needsKey && service.keyParts ? [...service.keyParts] : null,
   };

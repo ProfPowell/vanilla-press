@@ -30,6 +30,7 @@ before(async () => {
       { id: 'ai', label: 'AI generation', services: [] },
       { id: 'collection-lookups', label: 'Collection lookups', services: [
         svc('openlibrary', 'Open Library', { needsKey: false, ready: true, signupUrl: null }),
+        svc('upcitemdb', 'UPCitemdb', { needsKey: false, ready: true, signupUrl: null, hint: '100 barcode lookups a day' }),
         svc('igdb', 'IGDB', { keyName: null, keyParts: ['Client ID', 'Client Secret'], signupUrl: 'https://dev.twitch.tv/console/apps' }),
       ] },
     ],
@@ -223,5 +224,10 @@ describe('Services screen: a key in two parts (IGDB)', () => {
     assert.deepEqual(pending[0].body, { key: null });
     pending[0].resolve();
     await tick();
+  });
+
+  it('a service with a hint shows it on its card; one without shows none', () => {
+    assert.equal(card('upcitemdb').querySelector('.service-hint').textContent, '100 barcode lookups a day');
+    assert.equal(card('openlibrary').querySelector('.service-hint'), null);
   });
 });

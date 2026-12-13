@@ -5,8 +5,8 @@ import { bookByIsbn, searchBooks } from './open-library.js';
 import { gameByUpc } from './upcitemdb.js';
 import { cleanProductName } from './game-names.js';
 import { createIgdb, igdbCredentials } from './igdb.js';
-import { serviceKey } from '../services/store.js';
-import { inspectFile } from '../media/inspect.js';
+import { serviceKey, readServices } from '../services/store.js';
+import { inspectFile, isHeic } from '../media/inspect.js';
 import { MAX_BYTES } from '../media/limits.js';
 import { isSafeCoverUrl } from './hosts.js';
 
@@ -16,7 +16,10 @@ const TTL_MS = 30 * 60_000;
 const NEEDS_INPUT = 'Type an ISBN, barcode or title, or scan a barcode.';
 const NO_BARCODE = "Couldn't read a barcode in that photo. Try again closer, in good light, or type the number.";
 const NOT_A_BOOK = 'No book has that barcode; try the ISBN (it starts 978 or 979).';
-const NO_KEY_NOTE = 'Add an IGDB key on the Services screen for system, genre, publisher and year.';
+const NO_KEY_NOTE = 'Add a game database (IGDB) key on the Services screen for system, genre, publisher and year.';
+const OFF_NOTE = 'Turn on the game database on the Services screen for system, genre, publisher and year.';
+const HEIC = "That photo is in HEIC, which can't be read here. On the phone use Scan barcode; on the Mac, export the photo as JPEG first.";
+const PLAIN_NAME = { openlibrary: 'Open Library', upcitemdb: 'The barcode lookup', igdb: 'The game database' };
 const NOTHING = 'Nothing found for that barcode; try the title.';
 
 /** A match without its remote cover URL, as the screens and phone see it. */
@@ -30,7 +33,10 @@ function publicMatch({ coverUrl, ...rest }) {
  */
 export function createLookup({ env = process.env, fetch = globalThis.fetch, now = Date.now, timeoutMs = 8000, lookupHost } = {}) {
   const opts = { fetch, timeoutMs };
-  const credentials = () => igdbCredentials(serviceKey('igdb', env));
+  const isOn = (id) => readServices(env)[id]?.enabled !== false;
+  const needOn = (id) => { if (!isOn(id)) throw new LookupError(`${PLAIN_NAME[id]} is turned off on the Services screen.`, undefined, 'input'); };
+  // A game database that is switched off is the same as one with no key.
+  const credentials = () => (isOn('igdb') ? igdbCredentials(serviceKey('igdb', env)) : null);
   const igdb = createIgdb({ fetch, now, timeoutMs, credentials });
   const results = new Map(); // query key -> { at, matches, note }
   const matchesById = new Map(); // source|id -> { at, match }
@@ -51,7 +57,15 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
   }
 
   async function games(c) {
-    if (c.kind === 'title') return { matches: await igdb.search(c.text) };
+    if (c.kind === 'title') {
+      // "Zelda NES": narrow by the system the words name; if that finds nothing, try the words as typed.
+      const { query, system } = cleanProductName(c.text);
+      if (system && query) {
+        const narrowed = await igdb.search(query, { system });
+        if (narrowed.length) return { matches: narrowed };
+      }
+      return { matches: await igdb.search(c.text) };
+    }
     const code = c.kind === 'isbn' ? c.isbn13 : c.code;
     const product = await gameByUpc(code, opts);
     if (!product) return { matches: [], note: NOTHING };
@@ -75,7 +89,7 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
       lists: {},
       credit: { name: product.name, site: 'UPCitemdb', siteUrl: 'https://www.upcitemdb.com', url: `https://www.upcitemdb.com/upc/${code}` },
     };
-    return hasKey ? { matches: [match] } : { matches: [match], note: NO_KEY_NOTE };
+    return hasKey ? { matches: [match] } : { matches: [match], note: isOn('igdb') ? NO_KEY_NOTE : OFF_NOTE };
   }
 
   /**
@@ -88,11 +102,14 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
     if (hasQuery === hasImage) throw new LookupError(NEEDS_INPUT, undefined, 'input');
     let text = query;
     if (hasImage) {
+      if (isHeic(image)) throw new LookupError(HEIC, undefined, 'input');
       text = await readBarcode(image);
       if (!text) throw new LookupError(NO_BARCODE, undefined, 'input');
     }
     const c = classifyQuery(text);
     if (c.kind === 'bad') throw new LookupError(c.message, undefined, 'input');
+    if (kind === 'games') needOn(c.kind === 'title' ? 'igdb' : 'upcitemdb');
+    else if (c.kind !== 'upc') needOn('openlibrary');
     const norm = (c.kind === 'isbn' ? c.isbn13 : c.kind === 'upc' ? c.code : c.text).toLowerCase().replace(/\s+/g, ' ').trim();
     const key = `${kind}|${credentials() ? 'k' : '-'}|${c.kind}|${norm}`;
     sweep();
@@ -108,11 +125,16 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
     return out;
   }
 
-  /** The cover for a match this service produced, or null. */
+  /**
+   * The cover for a match this service produced. `{ expired: true }` when the match is
+   * unknown or has aged out (look it up again); null when it is known but its cover
+   * can't be fetched or isn't an image.
+   */
   async function cover(source, id) {
     sweep();
     const entry = matchesById.get(`${source}|${id}`);
-    if (!entry || !entry.match.coverUrl) return null;
+    if (!entry) return { expired: true };
+    if (!entry.match.coverUrl) return null;
     const bytes = await getBytes(entry.match.coverUrl, { fetch, timeoutMs, source: entry.match.credit.site, maxBytes: MAX_BYTES, allow: (u) => isSafeCoverUrl(u, lookupHost) });
     if (!bytes || bytes.length === 0) return null;
     const info = inspectFile(bytes, '');

@@ -28,6 +28,13 @@ describe('service routes', () => {
     assert.equal(data.groups[0].services.find((s) => s.id === 'openverse').ready, true);
   });
 
+  it('the barcode lookup says how many lookups a day it allows', async () => {
+    const data = await (await fetch(`${app.url}/api/services`)).json();
+    const all = data.groups.flatMap((g) => g.services);
+    assert.equal(all.find((s) => s.id === 'upcitemdb').hint, '100 barcode lookups a day');
+    assert.equal(all.find((s) => s.id === 'openlibrary').hint, null);
+  });
+
   it('PUT an unknown id is 404', async () => {
     assert.equal((await put('nope', { enabled: true })).status, 404);
   });

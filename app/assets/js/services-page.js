@@ -39,6 +39,8 @@ function serviceCard(row) {
         h('span', { class: 'dot', 'aria-hidden': 'true' }), hidden('Status: '), row.status)),
   ];
 
+  if (row.hint) children.push(h('p', { class: 'muted service-hint' }, row.hint));
+
   if (row.key) {
     const parts = row.key.parts || null;
     const buttons = [

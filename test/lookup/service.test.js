@@ -32,7 +32,7 @@ function setup({ igdbKey = true, routes = {}, now, hosts = {} } = {}) {
   const clock = { t: 1_000_000 };
   const lookupHost = async (h) => [{ address: hosts[h] ?? '93.184.216.34' }];
   const lookup = createLookup({ env, fetch, lookupHost, now: now ?? (() => clock.t), timeoutMs: 8000 });
-  return { lookup, calls, clock, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { lookup, calls, clock, env, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('books: an ISBN looks up the book, and public matches hide the cover URL', async () => {
@@ -70,7 +70,7 @@ test('games: a barcode goes through UPCitemdb then IGDB with the system', async 
 test('games: a barcode with no IGDB key gives the UPCitemdb match and a note', async () => {
   const s = setup({ igdbKey: false, routes: { 'https://api.upcitemdb.com/': JSON.stringify({ code: 'OK', items: [{ title: 'Earthbound - Super Nintendo', images: ['https://img.test/c.png'] }] }) } });
   const { matches, note } = await s.lookup.find('games', { query: '045496830434' });
-  assert.equal(note, 'Add an IGDB key on the Services screen for system, genre, publisher and year.');
+  assert.equal(note, 'Add a game database (IGDB) key on the Services screen for system, genre, publisher and year.');
   assert.equal(matches.length, 1);
   const m = matches[0];
   assert.equal(m.source, 'upcitemdb');
@@ -104,7 +104,7 @@ test('games: the daily limit propagates; a title without a key propagates IGDB\'
   await assert.rejects(s.lookup.find('games', { query: '045496830434' }), /run out for today/);
   s.done();
   const k = setup({ igdbKey: false });
-  await assert.rejects(k.lookup.find('games', { query: 'zelda' }), /Add an IGDB key on the Services screen to search games by title/);
+  await assert.rejects(k.lookup.find('games', { query: 'zelda' }), /Add a game database \(IGDB\) key on the Services screen to search games by title/);
   k.done();
 });
 
@@ -168,10 +168,10 @@ test('cover(): bytes, type from the file, credit; only for a match this lookup p
   assert.equal(c.type, 'image/png');
   assert.deepEqual([...c.bytes], [...PNG]);
   assert.equal(c.credit.site, 'Open Library');
-  assert.equal(await s.lookup.cover('openlibrary', 'forged'), null);
-  assert.equal(await s.lookup.cover('nope', 'x'), null);
+  assert.deepEqual(await s.lookup.cover('openlibrary', 'forged'), { expired: true });
+  assert.deepEqual(await s.lookup.cover('nope', 'x'), { expired: true });
   s.clock.t += 31 * 60_000;
-  assert.equal(await s.lookup.cover(matches[0].source, matches[0].id), null);
+  assert.deepEqual(await s.lookup.cover(matches[0].source, matches[0].id), { expired: true });
   s.done();
 });
 
@@ -276,3 +276,72 @@ test('games: IGDB failing on a barcode falls back to the UPCitemdb match', async
   assert.equal(note, undefined);
   s.done();
 });
+
+// ---- final review fixes ----
+const off = (s, id) => updateService(id, { enabled: false }, s.env);
+const heic = () => { const b = new Uint8Array(32); b.set([0, 0, 0, 24], 0); b.set(Buffer.from('ftypheic'), 4); return b; };
+
+test('a service turned off on the Services screen is not called', async () => {
+  const b = setup(); off(b, 'openlibrary');
+  await assert.rejects(b.lookup.find('books', { query: '9780261103344' }), (e) => e instanceof LookupError && e.kind === 'input' && e.message === 'Open Library is turned off on the Services screen.');
+  await assert.rejects(b.lookup.find('books', { query: 'hobbit' }), /Open Library is turned off/);
+  assert.equal(b.calls.length, 0);
+  b.done();
+  const u = setup(); off(u, 'upcitemdb');
+  await assert.rejects(u.lookup.find('games', { query: '045496830434' }), (e) => e.kind === 'input' && e.message === 'The barcode lookup is turned off on the Services screen.');
+  assert.equal(u.calls.length, 0);
+  u.done();
+});
+
+test('games: the game database turned off acts like no key for a barcode, and says so for a title', async () => {
+  const s = setup(); off(s, 'igdb');
+  const { matches, note } = await s.lookup.find('games', { query: '045496830434' });
+  assert.equal(matches[0].source, 'upcitemdb');
+  assert.equal(note, 'Turn on the game database on the Services screen for system, genre, publisher and year.');
+  assert.ok(!s.calls.some((u) => u.includes('igdb.com') || u.includes('twitch')));
+  await assert.rejects(s.lookup.find('games', { query: 'zelda' }), (e) => e.kind === 'input' && e.message === 'The game database is turned off on the Services screen.');
+  s.done();
+});
+
+test('a HEIC photo says so instead of "try again closer"', async () => {
+  const s = setup();
+  await assert.rejects(s.lookup.find('books', { image: heic() }), (e) => e instanceof LookupError && e.kind === 'input'
+    && e.message === "That photo is in HEIC, which can't be read here. On the phone use Scan barcode; on the Mac, export the photo as JPEG first.");
+  s.done();
+});
+
+test('a barcode-lookup image that is not https is not offered as a cover', async () => {
+  const s = setup({ igdbKey: false, routes: upcRoute('http://img.test/c.png') });
+  const { matches } = await s.lookup.find('games', { query: '045496830434' });
+  assert.equal(matches[0].hasCover, false);
+  s.done();
+});
+
+test('cover(): a known match whose cover cannot be fetched is null, not expired', async () => {
+  const s = setup({ routes: { 'https://covers.openlibrary.org/': () => new Response('nope', { status: 404 }) } });
+  const { matches } = await s.lookup.find('books', { query: '9780261103344' });
+  assert.equal(await s.lookup.cover(matches[0].source, matches[0].id), null);
+  s.done();
+});
+
+test('games: a typed title naming a system is searched with that system, then without', async () => {
+  const igdbBodies = [];
+  const s = setup({ routes: { 'https://api.igdb.com/': (u, init) => { igdbBodies.push(init.body); return new Response(igdbBodies.length === 1 ? '[]' : fx('igdb-zelda.json')); } } });
+  const r = await s.lookup.find('games', { query: 'Zelda NES' });
+  assert.match(igdbBodies[0], /search "Zelda";/);
+  assert.match(igdbBodies[0], /where platforms\.abbreviation = "NES"/);
+  assert.equal(igdbBodies.length, 2);
+  assert.match(igdbBodies[1], /search "Zelda NES";/);
+  assert.ok(!/where/.test(igdbBodies[1]));
+  assert.ok(r.matches.length);
+  s.done();
+});
+
+test('games: a system-narrowed title search that finds something is not repeated', async () => {
+  const bodies = [];
+  const s = setup({ routes: { 'https://api.igdb.com/': (u, init) => { bodies.push(init.body); return new Response(fx('igdb-zelda.json')); } } });
+  await s.lookup.find('games', { query: 'Zelda NES' });
+  assert.equal(bodies.length, 1);
+  s.done();
+});
+

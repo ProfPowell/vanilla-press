@@ -135,7 +135,14 @@ export function createLookup({ env = process.env, fetch = globalThis.fetch, now 
     const entry = matchesById.get(`${source}|${id}`);
     if (!entry) return { expired: true };
     if (!entry.match.coverUrl) return null;
-    const bytes = await getBytes(entry.match.coverUrl, { fetch, timeoutMs, source: entry.match.credit.site, maxBytes: MAX_BYTES, allow: (u) => isSafeCoverUrl(u, lookupHost) });
+    let bytes;
+    try {
+      bytes = await getBytes(entry.match.coverUrl, { fetch, timeoutMs, source: entry.match.credit.site, maxBytes: MAX_BYTES, allow: (u) => isSafeCoverUrl(u, lookupHost) });
+    } catch (err) {
+      // A known match whose picture can't be fetched: the route says so in its own plain words.
+      if (err instanceof LookupError) return null;
+      throw err;
+    }
     if (!bytes || bytes.length === 0) return null;
     const info = inspectFile(bytes, '');
     if (!info || !COVER_TYPES.has(info.mime)) return null;

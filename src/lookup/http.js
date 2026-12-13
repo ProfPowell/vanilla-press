@@ -1,0 +1,66 @@
+import { readFileSync } from 'node:fs';
+
+const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+
+/** User-Agent sent on every outside request. Identifies the software only. */
+export const USER_AGENT = `VanillaPress/${version}`;
+
+/**
+ * One match from a lookup source (books or games).
+ * @typedef {{
+ *   source: 'openlibrary'|'upcitemdb'|'igdb',
+ *   id: string,
+ *   title: string,
+ *   line: string,
+ *   coverUrl: string|null,
+ *   fields: Record<string, string|number>,
+ *   lists: Record<string, string[]>,
+ *   credit: { name: string, site: string, siteUrl: string, url: string }
+ * }} Match
+ */
+
+/** An error whose message is safe to show the owner as it is. */
+export class LookupError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'LookupError';
+  }
+}
+
+/**
+ * Fetch JSON from an outside source with a timeout and plain error messages.
+ * GET by default; pass `method` and a text `body` for POST (used by IGDB).
+ * Resolves null on 404. Throws LookupError on timeout, network failure,
+ * other non-2xx, or unparsable JSON. Messages never include the URL or headers.
+ * @param {string} url
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, headers?: Record<string,string>,
+ *           source?: string, method?: string, body?: string }} [opts]
+ * @returns {Promise<any|null>}
+ */
+export async function getJson(url, { fetch: f = globalThis.fetch, timeoutMs = 8000, headers = {}, source = 'The lookup service', method = 'GET', body } = {}) {
+  const tail = 'try again or fill it in by hand.';
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    let res;
+    let text;
+    try {
+      const init = { method, headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...headers }, signal: ctl.signal };
+      if (body !== undefined) init.body = body;
+      res = await f(url, init);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new LookupError(`${source} had a problem (${res.status}); ${tail}`);
+      text = await res.text();
+    } catch (err) {
+      if (err instanceof LookupError) throw err;
+      throw new LookupError(`${source} didn't answer; ${tail}`);
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new LookupError(`${source} sent something unexpected; ${tail}`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}

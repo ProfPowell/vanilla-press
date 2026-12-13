@@ -1,0 +1,93 @@
+{
+ "numFound": 212,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 212,
+ "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+ "q": "the hobbit tolkien",
+ "offset": null,
+ "docs": [
+  {
+   "author_name": [
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 14627509,
+   "first_publish_year": 1937,
+   "isbn": [
+    "2267011271",
+    "061815082X",
+    "9783608938180",
+    "9782267024029"
+   ],
+   "key": "/works/OL27482W",
+   "number_of_pages_median": 310,
+   "publisher": [
+    "Gyldendal",
+    "Minotauro"
+   ],
+   "title": "The Hobbit"
+  },
+  {
+   "author_name": [
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 255844,
+   "first_publish_year": 1979,
+   "isbn": [
+    "1565117077",
+    "0008387753",
+    "0261103563",
+    "9780345320568"
+   ],
+   "key": "/works/OL14926019W",
+   "number_of_pages_median": 1653,
+   "publisher": [
+    "Ballantine Books (Mm)",
+    "Azbuka-klassika"
+   ],
+   "title": "The Hobbit & The Lord of the Rings [collection/set]"
+  },
+  {
+   "author_name": [
+    "Charles Dixon",
+    "Sean Deming",
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 8406766,
+   "first_publish_year": 1990,
+   "isbn": [
+    "0345445600",
+    "0044408129",
+    "8845290816",
+    "0261102664"
+   ],
+   "key": "/works/OL219602W",
+   "number_of_pages_median": 144,
+   "publisher": [
+    "Eclipse Books",
+    "Del Rey"
+   ],
+   "title": "The Hobbit"
+  },
+  {
+   "author_name": [
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 14625765,
+   "first_publish_year": 1954,
+   "isbn": [
+    "9780618346240",
+    "9780048231499",
+    "0395489318",
+    "360896035X"
+   ],
+   "key": "/works/OL27448W",
+   "number_of_pages_median": 1193,
+   "publisher": [
+    "Houghton Mifflin Harcourt Publishing Company",
+    "HarperCollins"
+   ],
+   "title": "The Lord of the Rings"
+  }
+ ]
+}

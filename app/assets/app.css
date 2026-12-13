@@ -399,6 +399,13 @@ button.danger-text:hover { background: var(--color-error-subtle); }
 /* Collection items and the item editor */
 .items-list, .item-editor { display: flex; flex-direction: column; gap: 1rem; }
 .items-table td, .items-table th { vertical-align: middle; }
+.csv-view { display: flex; flex-direction: column; gap: 1rem; max-inline-size: 60rem; }
+.csv-column-list { list-style: none; padding: 0; columns: 16rem auto; }
+.csv-column-list li { break-inside: avoid; padding-block: 0.15rem; }
+.csv-map td, .csv-map th { vertical-align: middle; }
+.csv-sample { color: var(--color-text-muted, inherit); max-inline-size: 24rem; overflow-wrap: anywhere; }
+.csv-view details ul { margin-block: 0.5rem; }
+a.btn[aria-disabled] { opacity: 0.5; pointer-events: none; }
 .item-thumb { width: 3rem; height: 3rem; object-fit: cover; border-radius: var(--radius-m); background: var(--color-border-subtle); }
 .item-open { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--color-link, inherit); text-decoration: underline; cursor: pointer; }
 .item-editor .theme-field { display: flex; flex-direction: column; gap: 0.25rem; }

@@ -26,6 +26,12 @@ import {
   listItems, getItem, createItem, updateItem, deleteItem, usedTags, everPublished,
 } from '../store/catalogs.js';
 import { accessRank, higherAccess } from '../access/levels.js';
+import { parseCsv, toCsv } from '../catalogs/csv.js';
+import { csvColumns, exportRows, autoMapping, planImport, addChoicePaths } from '../catalogs/csv-items.js';
+
+/** The most an import file may hold: characters of text, and rows below its header. */
+const MAX_CSV_CHARS = 10 * 1024 * 1024;
+const MAX_CSV_ROWS = 5000;
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -329,6 +335,84 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     deleteItem(db, item.id);
     res.writeHead(204);
     res.end();
+  }));
+
+  // --- CSV: export, and import with a preview first ---
+
+  router.add('GET', `${prefix}/catalogs/:id/export.csv`, handle((req, res) => {
+    const catalog = need(req.params.id);
+    const known = new Set(csvColumns(catalog.design, AGENCIES).map((c) => c.key));
+    const keys = req.query.columns ? String(req.query.columns).split(',').filter((k) => known.has(k)) : undefined;
+    const csv = toCsv(exportRows({ design: catalog.design, items: listItems(db, catalog.id), agencies: AGENCIES, keys }));
+    const buf = Buffer.from(csv, 'utf8');
+    const day = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${catalog.slug}-${day}.csv"`,
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(buf);
+  }));
+
+  /** The file's rows (400 unreadable, 413 too big) and the plan for it. */
+  const readImport = (catalog, req, design = catalog.design) => {
+    const { csv, mapping, createChoices } = body(req);
+    if (typeof csv !== 'string' || !csv.trim()) throw new HttpError(400, 'Choose a CSV file to import.');
+    if (csv.length > MAX_CSV_CHARS) throw new HttpError(413, 'This file is too big to import (10 MB at most).');
+    let rows;
+    try { rows = parseCsv(csv); } catch (err) { throw new HttpError(400, `This file can’t be read as CSV: ${err.message}`); }
+    if (rows.length - 1 > MAX_CSV_ROWS) throw new HttpError(413, `This file has ${rows.length - 1} rows; import ${MAX_CSV_ROWS} at most at a time.`);
+    if (mapping !== undefined && !(Array.isArray(mapping) && mapping.every((k) => k === null || typeof k === 'string'))) {
+      throw new HttpError(400, 'mapping must be a list of column keys or null');
+    }
+    const columns = csvColumns(design, AGENCIES);
+    const map = mapping ?? autoMapping(rows[0] ?? [], columns);
+    const plan = (d) => planImport({ design: d, items: listItems(db, catalog.id), agencies: AGENCIES, rows, mapping: map, createChoices: createChoices !== false });
+    return { rows, columns, mapping: map, plan: plan(design), replan: plan };
+  };
+
+  router.add('POST', `${prefix}/catalogs/:id/import/preview`, handle((req, res) => {
+    const catalog = need(req.params.id);
+    const { rows, columns, mapping, plan } = readImport(catalog, req);
+    const headers = rows[0] ?? [];
+    sendJson(res, 200, {
+      headers,
+      mapping,
+      samples: headers.map((_, i) => rows.slice(1, 4).map((r) => r[i] ?? '')),
+      columns: columns.filter((c) => c.importable).map(({ key, header, level }) => ({ key, header, level })),
+      plan,
+    });
+  }));
+
+  router.add('POST', `${prefix}/catalogs/:id/import`, write((req, res) => {
+    const catalog = need(req.params.id);
+    const first = readImport(catalog, req);
+    if (first.plan.problems.length) throw new HttpError(400, first.plan.problems[0], { problems: first.plan.problems });
+    let design = catalog.design;
+    let { plan } = first;
+    if (plan.newChoices.length) {
+      design = addChoicePaths(design, plan.newChoices);
+      const errors = validateDesign(design);
+      if (errors.length) throw new HttpError(400, 'The new categories would make the design invalid', { errors });
+      plan = first.replan(design);
+    }
+    const result = db.transaction(() => {
+      if (design !== catalog.design) saveDesign(catalog, design);
+      const done = { created: 0, updated: 0, same: 0, skipped: 0, choicesAdded: first.plan.newChoices.length, publishedUpdated: [] };
+      for (const r of plan.rows) {
+        if (r.action === 'create') { createItem(db, catalog.id, r.values); done.created++; }
+        else if (r.action === 'update') {
+          updateItem(db, r.id, r.values);
+          done.updated++;
+          if (r.published) done.publishedUpdated.push(r.id); // the site shows it once published again
+        }
+        else if (r.action === 'same') done.same++;
+        else done.skipped++;
+      }
+      return done;
+    })();
+    sendJson(res, 200, result);
   }));
 
   if (!ws || !publishing) return;

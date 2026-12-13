@@ -7,6 +7,7 @@
 import { api, h, formatDate } from './app-api.js';
 import { effectiveLevel } from '../../../src/catalogs/model.js';
 import { createItemEditor } from './collection-item-editor.js';
+import { createExportView, createImportView } from './collection-csv.js';
 
 const levelName = (level) => ({ public: 'Public', friends: 'Friends' }[level] || 'Private');
 
@@ -181,6 +182,22 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
     parts.newButton.focus?.();
   }
 
+  /** Export or Import in place of the list; back to the list (fresh when the import changed anything). */
+  function openCsv(kind) {
+    if (editor) return;
+    setError('');
+    const back = async (changedItems) => {
+      container.replaceChildren(parts.list);
+      if (changedItems) await load();
+      (kind === 'export' ? parts.exportButton : parts.importButton).focus?.();
+    };
+    const view = kind === 'export'
+      ? createExportView({ siteId, catalog, agencies, onClose: () => back(false) })
+      : createImportView({ siteId, catalog, confirm, onClose: back });
+    container.replaceChildren(view);
+    view.querySelector(kind === 'export' ? '#export-download' : '#import-file')?.focus?.();
+  }
+
   async function createItem() {
     const title = parts.newTitle.value.trim();
     if (!title) { setError('Give the item a title.'); parts.newTitle.focus?.(); return; }
@@ -207,11 +224,15 @@ export function createItemsView({ siteId, container, catalog: given, agencies, c
   parts.publishAll = h('button', { type: 'button', id: 'items-publish-drafts', hidden: true }, 'Publish all drafts (0)');
   parts.publishAll.addEventListener('click', publishAll);
   parts.publishStatus = h('p', { id: 'items-publish-status', class: 'status', role: 'status' });
+  parts.exportButton = h('button', { type: 'button', id: 'items-export' }, 'Export CSV');
+  parts.exportButton.addEventListener('click', () => openCsv('export'));
+  parts.importButton = h('button', { type: 'button', id: 'items-import' }, 'Import CSV');
+  parts.importButton.addEventListener('click', () => openCsv('import'));
   parts.body = h('tbody', {});
   parts.empty = h('p', { class: 'empty', hidden: true });
   parts.list = h('div', { class: 'items-list' },
     parts.error,
-    h('div', { class: 'design-add' }, parts.newTitle, parts.newButton, parts.filter, parts.publishAll),
+    h('div', { class: 'design-add' }, parts.newTitle, parts.newButton, parts.filter, parts.publishAll, parts.exportButton, parts.importButton),
     parts.publishStatus,
     h('table', { class: 'design-fields items-table' },
       h('thead', {}, h('tr', {}, ...['Photo', 'Title', 'Status', 'Who can see it', 'Updated'].map((t) => h('th', { scope: 'col' }, t)))),

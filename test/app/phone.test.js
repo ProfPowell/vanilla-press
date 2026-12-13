@@ -154,7 +154,7 @@ describe('what a phone may ask', () => {
     ]) assert.equal(phoneMayAsk(m, p), true, `${m} ${p}`);
   });
 
-  it('never publishes, deletes, changes a design, or reaches posts, media lists, git or settings', () => {
+  it('never publishes, deletes, changes a design, imports or exports, or reaches posts, media lists, git or settings', () => {
     for (const [m, p] of [
       ['POST', '/catalogs'], ['PUT', '/catalogs/cat_1'], ['DELETE', '/catalogs/cat_1'],
       ['DELETE', '/catalogs/cat_1/items/item_1'], ['POST', '/catalogs/cat_1/publish'],
@@ -162,6 +162,7 @@ describe('what a phone may ask', () => {
       ['POST', '/catalogs/cat_1/items/item_1/unpublish'], ['PUT', '/catalogs/cat_1/choices/c_1'],
       ['DELETE', '/catalogs/cat_1/choices/c_1'], ['GET', '/documents'], ['GET', '/media'],
       ['DELETE', '/media/a.png'], ['POST', '/backup'], ['PUT', '/components/x'], ['GET', '/catalogs/cat_1/items/item_1/x'],
+      ['GET', '/catalogs/cat_1/export.csv'], ['POST', '/catalogs/cat_1/import'], ['POST', '/catalogs/cat_1/import/preview'],
     ]) assert.equal(phoneMayAsk(m, p), false, `${m} ${p}`);
   });
 });

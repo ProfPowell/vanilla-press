@@ -37,7 +37,8 @@
     "@profpowell/pdf-viewer": "^0.2.0",
     "@profpowell/terminal-window": "^2.1.0",
     "better-sqlite3": "^11.8.1",
-    "vanilla-breeze": "file:../vanilla-breeze"
+    "vanilla-breeze": "file:../vanilla-breeze",
+    "zxing-wasm": "3.1.9"
   },
   "devDependencies": {
     "cook-ssg": "^2.8.0",

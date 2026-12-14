@@ -225,7 +225,12 @@ export function mountSocialRoutes(router, prefix, {
       const hidden = input[i].hidden;
       if (typeof hidden === 'boolean') out.hidden = hidden;
       if (c) {
-        if (c.did) out.did = c.did;
+        if (c.did) {
+          out.did = c.did;
+          // a handle change keeps the archive switch of the stored account with the same did
+          const same = a.service === 'bluesky' && !prior && stored.find((s) => isObj(s) && s.service === 'bluesky' && s.did === c.did);
+          if (same && same.archive !== undefined && out.archive === undefined) out.archive = same.archive;
+        }
         out.checked = c.status === 'unreachable' ? 'no' : CHECKED[c.status];
       }
       return out;

@@ -209,6 +209,29 @@ for (const [label, loadModule] of modules) describe(`social routes (${label})`, 
     assert.deepEqual(file().accounts, [{ service: 'bluesky', handle: 'tpowell.bsky.social', did: 'did:plc:abc', checked: 'yes' }]);
   });
 
+  it('PUT keeps archive: true when a Bluesky handle changes but the did is the same', async () => {
+    seed({ accounts: [{ service: 'bluesky', handle: 'old.bsky.social', did: 'did:plc:abc', archive: true, checked: 'yes' }] });
+    answers = { 'bsky:tpowell.bsky.social': json(200, { did: 'did:plc:abc' }) };
+    const r = await api('/social/accounts', { method: 'PUT', body: { accounts: [{ service: 'bluesky', handle: 'tpowell.bsky.social' }] } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual(file().accounts, [{ service: 'bluesky', handle: 'tpowell.bsky.social', did: 'did:plc:abc', archive: true, checked: 'yes' }]);
+  });
+
+  it('PUT does not hand archive: true to an account with a different did', async () => {
+    seed({ accounts: [{ service: 'bluesky', handle: 'old.bsky.social', did: 'did:plc:OLD', archive: true, checked: 'yes' }] });
+    answers = { 'bsky:tpowell.bsky.social': json(200, { did: 'did:plc:abc' }) };
+    const r = await api('/social/accounts', { method: 'PUT', body: { accounts: [{ service: 'bluesky', handle: 'tpowell.bsky.social' }] } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(file().accounts[0].archive, undefined);
+  });
+
+  it('PUT keeps archive: true when nothing changed', async () => {
+    seed({ accounts: [{ service: 'bluesky', handle: 'tpowell.bsky.social', did: 'did:plc:abc', archive: true, checked: 'yes' }] });
+    answers = {};
+    await api('/social/accounts', { method: 'PUT', body: { accounts: [{ service: 'bluesky', handle: 'tpowell.bsky.social' }] } });
+    assert.equal(file().accounts[0].archive, true);
+  });
+
   it('PUT with a bad entry is 400 naming it', async () => {
     const r = await api('/social/accounts', { method: 'PUT', body: { accounts: [{ service: 'github', handle: 'bad handle' }] } });
     assert.equal(r.status, 400);

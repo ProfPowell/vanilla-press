@@ -28,38 +28,72 @@ function inlineText(children) {
       if (!href || text.trim() === href) return text || href || '';
       return text ? `${text} (${href})` : href;
     }
+    if (n.type === 'component') return n.children ? inlineText(n.children) : (typeof n.value === 'string' ? n.value : '');
     return '';
   }).join('');
 }
 
-function listText(block) {
-  const ordered = block.attrs && block.attrs.ordered;
-  return (block.children || []).map((item, i) => {
-    const inner = (item.children || [])
-      .map((b) => (b.type === 'list' ? listText(b).replace(/^/gm, '  ') : inlineOrBlock(b)))
-      .filter(Boolean).join('\n');
-    return `${ordered ? `${i + 1}. ` : '• '}${inner}`;
-  }).join('\n');
-}
+const PROSE = new Set(['paragraph', 'heading', 'list', 'blockquote']);
 
-function inlineOrBlock(b) {
-  if (b.type === 'paragraph' || b.type === 'heading') return inlineText(b.children);
-  return '';
-}
+/** Blocks that hold prose and are read through. */
+const WRAPPERS = new Set(['callout', 'collapsible', 'blockquote']);
 
-function quoteText(block) {
-  return (block.children || []).map((b) => proseText(b)).filter(Boolean).join('\n\n');
-}
-
-/** Text of a prose block, or null when the block is not prose. */
-function proseText(block) {
-  switch (block && block.type) {
+/**
+ * Text of one block, or null when it has none (pictures, rules). Code, tables
+ * and everything non-prose become placeholders and are counted in `omitted`.
+ */
+function blockText(block, omitted) {
+  if (!block) return null;
+  switch (block.type) {
     case 'paragraph':
     case 'heading': return inlineText(block.children).trim();
-    case 'list': return listText(block);
-    case 'blockquote': return quoteText(block);
-    default: return null;
+    case 'list': return listText(block, omitted);
+    case 'code_block': omitted.code++; return PLACEHOLDER.code;
+    case 'table': omitted.table++; return PLACEHOLDER.table;
+    case 'figure':
+    case 'hr': return null;
+    case 'definition_list': return definitionText(block, omitted);
+    default:
+      if (WRAPPERS.has(block.type)) {
+        const summary = block.attrs && block.attrs.summary;
+        const inner = blocksText(block.children, omitted);
+        return [summary, inner].filter(Boolean).join('\n');
+      }
+      omitted.embed++; return PLACEHOLDER.embed;
   }
+}
+
+function blocksText(blocks, omitted, sep = '\n\n') {
+  return (blocks || []).map((b) => blockText(b, omitted)).filter((s) => s).join(sep);
+}
+
+function listText(block, omitted) {
+  const ordered = block.attrs && block.attrs.ordered;
+  const lines = [];
+  (block.children || []).forEach((item, i) => {
+    const inner = blocksText(item.children, omitted, "\n");
+    if (!inner) return;
+    const indented = inner.split('\n').map((l, n) => (n === 0 ? l : `  ${l}`)).join('\n');
+    lines.push(`${ordered ? `${i + 1}. ` : '• '}${indented}`);
+  });
+  return lines.join('\n');
+}
+
+function definitionText(block, omitted) {
+  const lines = [];
+  let term = '';
+  for (const c of block.children || []) {
+    if (c.type === 'definition_term') {
+      if (term) lines.push(term);
+      term = inlineText(c.children).trim();
+    } else if (c.type === 'definition_desc') {
+      const d = blocksText(c.children, omitted, ' ');
+      lines.push(term ? `${term}: ${d}` : d);
+      term = '';
+    }
+  }
+  if (term) lines.push(term);
+  return lines.join('\n');
 }
 
 function imagesOf(blocks) {
@@ -74,7 +108,7 @@ function imagesOf(blocks) {
 export function shortPostPlan(doc) {
   const blocks = (doc && doc.blocks) || [];
   const warnings = [];
-  const text = blocks.map(proseText).filter((s) => s).join('\n\n');
+  const text = blocks.filter((b) => PROSE.has(b && b.type)).map((b) => blockText(b, { code: 0, table: 0, embed: 0 })).filter((s) => s).join('\n\n');
   let images = imagesOf(blocks);
   if (images.length > MAX_IMAGES) {
     warnings.push('A post can carry 4 images; the rest are left out.');
@@ -90,23 +124,7 @@ export function shortPostPlan(doc) {
  */
 export function articleText(blocks) {
   const omitted = { code: 0, table: 0, embed: 0 };
-  const parts = [];
-  for (const block of blocks || []) {
-    if (!block) continue;
-    const prose = proseText(block);
-    if (prose !== null) {
-      if (prose) parts.push(prose);
-    } else if (block.type === 'code_block') {
-      omitted.code++; parts.push(PLACEHOLDER.code);
-    } else if (block.type === 'table') {
-      omitted.table++; parts.push(PLACEHOLDER.table);
-    } else if (block.type === 'figure' || block.type === 'hr') {
-      // pictures and rules have no text form
-    } else {
-      omitted.embed++; parts.push(PLACEHOLDER.embed);
-    }
-  }
-  return { text: parts.join('\n\n'), omitted };
+  return { text: blocksText(blocks, omitted), omitted };
 }
 
 function cardOf(doc, pageUrl) {

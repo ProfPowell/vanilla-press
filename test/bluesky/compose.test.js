@@ -50,7 +50,7 @@ describe('bluesky compose', () => {
   });
 
   it('articleText: other blocks count as embeds', () => {
-    const { text, omitted } = articleText([{ type: 'callout', attrs: { variant: 'note' }, children: [] }, { type: 'component', tag: 'x' }]);
+    const { text, omitted } = articleText([{ type: 'card', children: [] }, { type: 'component', tag: 'x' }]);
     assert.equal(text, '[embed: see the article]\n\n[embed: see the article]');
     assert.equal(omitted.embed, 2);
   });
@@ -75,5 +75,40 @@ describe('bluesky compose', () => {
     assert.equal(r.posts[1].card, null);
     assert.deepEqual(r.warnings, [`This thread is ${r.posts.length} posts long.`]);
     assert.deepEqual(r.omitted, { code: 0, table: 0, embed: 0 });
+  });
+
+  describe('fix round 1', () => {
+    const code = { type: 'code_block', attrs: {}, children: [t('x')] };
+    it('nested code, table and callout in list items and quotes get placeholders and counts', () => {
+      const { text, omitted } = articleText([
+        { type: 'list', attrs: {}, children: [{ type: 'list_item', children: [p(t('x')), code] }] },
+        { type: 'blockquote', children: [p(t('q')), code, { type: 'table', children: [] }] },
+      ]);
+      assert.ok(text.includes('• x\n  [code: see the article]'));
+      assert.ok(text.includes('q\n\n[code: see the article]\n\n[table: see the article]'));
+      assert.deepEqual(omitted, { code: 2, table: 1, embed: 0 });
+    });
+    it('nested lists indent; empty items give no bare bullet', () => {
+      const inner = { type: 'list', attrs: {}, children: [li('deep')] };
+      const { text } = articleText([{ type: 'list', attrs: {}, children: [{ type: 'list_item', children: [p(t('top')), inner] }, { type: 'list_item', children: [] }] }]);
+      assert.equal(text, '• top\n  • deep');
+    });
+    it('callout, collapsible and definition list are flattened to text', () => {
+      const { text, omitted } = articleText([
+        { type: 'callout', attrs: { variant: 'note' }, children: [p(t('careful'))] },
+        { type: 'collapsible', attrs: { summary: 'Why?' }, children: [p(t('because'))] },
+        { type: 'definition_list', children: [
+          { type: 'definition_term', children: [t('CSS')] },
+          { type: 'definition_desc', children: [p(t('styles'))] },
+        ] },
+      ]);
+      assert.equal(text, 'careful\n\nWhy?\nbecause\n\nCSS: styles');
+      assert.deepEqual(omitted, { code: 0, table: 0, embed: 0 });
+    });
+    it('inline components keep their text', () => {
+      const c = { type: 'component', tag: 'abbr-x', children: [t('HTML')] };
+      const { text } = articleText([p(t('Use '), c, t(' now'), { type: 'footnote_ref', attrs: { id: '1' } })]);
+      assert.equal(text, 'Use HTML now');
+    });
   });
 });

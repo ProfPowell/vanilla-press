@@ -50,19 +50,20 @@ function fromAnswer(status, body, scrub) {
  * @returns {Promise<BlueskyClient>}
  */
 export async function createBlueskyClient({
-  handle, appPassword, fetch: f = globalThis.fetch,
+  handle, appPassword, fetch: f = globalThis.fetch, timeoutMs = 15000, uploadTimeoutMs = 60000,
   plcUrl = 'https://plc.directory', appViewUrl = 'https://public.api.bsky.app',
 }) {
   /** Keep the app password out of anything we say. */
   const scrub = (s) => (appPassword ? String(s).split(appPassword).join('***') : String(s));
 
   /** One HTTP exchange. Resolves { status, body }; throws Network on a failed fetch. */
-  async function exchange(url, init) {
+  async function exchange(url, init, limit = timeoutMs) {
     let res;
     try {
-      res = await f(url, init);
+      res = await f(url, { ...init, signal: AbortSignal.timeout(limit) });
     } catch (e) {
-      throw new BlueskyError('Network', scrub(`Could not reach Bluesky: ${e && e.message ? e.message : e}`));
+      const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      throw new BlueskyError('Network', scrub(timedOut ? 'Bluesky took too long to answer (timed out).' : `Could not reach Bluesky: ${e && e.message ? e.message : e}`));
     }
     let body = null;
     try { body = await res.json(); } catch { body = null; }
@@ -87,10 +88,16 @@ export async function createBlueskyClient({
   async function didDocument(did) {
     let url;
     if (did.startsWith('did:plc:')) url = `${trimSlash(plcUrl)}/${did}`;
-    else if (did.startsWith('did:web:')) url = `https://${decodeURIComponent(did.slice('did:web:'.length))}/.well-known/did.json`;
-    else throw new BlueskyError('Other', `Unsupported account id ${did}`);
+    else if (did.startsWith('did:web:')) {
+      const rest = did.slice('did:web:'.length);
+      let host = '';
+      try { host = decodeURIComponent(rest); } catch { host = ''; }
+      if (!host || rest.includes(':') || /[/?#@\\\s]/.test(host)) throw new BlueskyError('Other', `Unsupported did:web account id ${did} (only a plain host is supported).`);
+      url = `https://${host}/.well-known/did.json`;
+    } else throw new BlueskyError('Other', `Unsupported account id ${did}`);
     const r = await getJson(url);
     if (!ok(r) || !r.body) throw new BlueskyError('Other', `Could not read the account's DID document (HTTP ${r.status}).`, r.status);
+    if (r.body.id !== did) throw new BlueskyError('Other', "The DID document is for a different account than the handle's.");
     return r.body;
   }
 
@@ -100,9 +107,16 @@ export async function createBlueskyClient({
   const service = (doc.service || []).find((s) => typeof s.id === 'string' && s.id.endsWith('#atproto_pds'));
   if (!service || typeof service.serviceEndpoint !== 'string') throw new BlueskyError('Other', 'The account has no Bluesky server (PDS) in its DID document.');
   const pds = trimSlash(service.serviceEndpoint);
+  let pdsUrl;
+  try { pdsUrl = new URL(pds); } catch { throw new BlueskyError('Other', 'The account lists a Bluesky server (PDS) address that is not a URL.'); }
+  const loopback = pdsUrl.hostname === '127.0.0.1' || pdsUrl.hostname === 'localhost';
+  if (pdsUrl.protocol !== 'https:' && !(pdsUrl.protocol === 'http:' && loopback)) {
+    throw new BlueskyError('Other', 'The account\'s Bluesky server (PDS) is not an https address, so nothing was sent to it.');
+  }
 
   const post = (path, bearer, payload) => exchange(`${pds}/xrpc/${path}`, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
     body: JSON.stringify(payload),
   });
@@ -118,22 +132,32 @@ export async function createBlueskyClient({
   const did = session.did || foundDid;
   if (did !== foundDid) throw new BlueskyError('AuthFailed', 'The sign-in answered for a different account than the handle.');
 
-  async function refresh() {
-    const r = await exchange(`${pds}/xrpc/com.atproto.server.refreshSession`, {
-      method: 'POST', headers: { Authorization: `Bearer ${session.refreshJwt}`, Accept: 'application/json' },
-    });
-    if (!ok(r) || !r.body || !r.body.accessJwt) throw new BlueskyError('AuthFailed', 'The Bluesky session ended and could not be renewed.', r.status);
-    session = { ...session, ...r.body };
+  let refreshing = null;
+  /** Renew the session; callers that arrive together share one refresh (a PDS may rotate the refresh token). */
+  function refresh(usedToken) {
+    if (session.accessJwt !== usedToken) return Promise.resolve(); // someone already renewed it
+    if (!refreshing) {
+      refreshing = (async () => {
+        const r = await exchange(`${pds}/xrpc/com.atproto.server.refreshSession`, {
+          method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${session.refreshJwt}`, Accept: 'application/json' },
+        });
+        if (!ok(r) || !r.body || !r.body.accessJwt) throw new BlueskyError('AuthFailed', 'The Bluesky session ended and could not be renewed.', r.status);
+        session = { ...session, ...r.body };
+      })().finally(() => { refreshing = null; });
+    }
+    return refreshing;
   }
 
-  /** Run an authenticated call; renew an expired session once and retry. */
+  /** Run an authenticated call (`run(token)` does the POST or GET); renew an expired session once and retry. */
   async function authed(run) {
-    let r = await run(session.accessJwt);
+    const used = session.accessJwt;
+    let r = await run(used);
     if (!ok(r) && r.body && r.body.error === 'ExpiredToken') {
-      await refresh();
+      await refresh(used);
       r = await run(session.accessJwt);
     }
     if (!ok(r)) throw fromAnswer(r.status, r.body, scrub);
+    if (!r.body || typeof r.body !== 'object') throw new BlueskyError('Other', 'Bluesky answered with nothing where an answer was expected.', r.status);
     return r.body;
   }
 
@@ -150,16 +174,13 @@ export async function createBlueskyClient({
 
     async getRecord({ collection, rkey }) {
       const qs = new URLSearchParams({ repo: did, collection, rkey });
-      const r = await (async () => {
-        const run = (t) => exchange(`${pds}/xrpc/com.atproto.repo.getRecord?${qs}`, { method: 'GET', headers: { Accept: 'application/json', Authorization: `Bearer ${t}` } });
-        let x = await run(session.accessJwt);
-        if (!ok(x) && x.body && x.body.error === 'ExpiredToken') { await refresh(); x = await run(session.accessJwt); }
-        return x;
-      })();
-      if (ok(r)) return { uri: r.body.uri, cid: r.body.cid, value: r.body.value };
-      const err = fromAnswer(r.status, r.body, scrub);
-      if (err.code === 'NotFound') return null;
-      throw err;
+      try {
+        const body = await authed((t) => exchange(`${pds}/xrpc/com.atproto.repo.getRecord?${qs}`, { method: 'GET', headers: { Accept: 'application/json', Authorization: `Bearer ${t}` } }));
+        return { uri: body.uri, cid: body.cid, value: body.value };
+      } catch (e) {
+        if (e instanceof BlueskyError && e.code === 'NotFound') return null;
+        throw e;
+      }
     },
 
     async putRecord({ collection, rkey, record, swapRecord }) {
@@ -173,8 +194,8 @@ export async function createBlueskyClient({
 
     async uploadBlob(bytes, mimeType) {
       const body = await authed((t) => exchange(`${pds}/xrpc/com.atproto.repo.uploadBlob`, {
-        method: 'POST', headers: { 'Content-Type': mimeType, Accept: 'application/json', Authorization: `Bearer ${t}` }, body: bytes,
-      }));
+        method: 'POST', redirect: 'error', headers: { 'Content-Type': mimeType, Accept: 'application/json', Authorization: `Bearer ${t}` }, body: bytes,
+      }, uploadTimeoutMs));
       return body.blob;
     },
   };

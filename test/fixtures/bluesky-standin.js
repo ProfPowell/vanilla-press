@@ -26,9 +26,11 @@ export async function startBlueskyStandin({ handle, did = 'did:plc:standinaccoun
   let generation = 1; // access tokens are access-<generation>-<n>
   let valid = new Set();
   let issued = 0;
+  let refreshIssued = 0;
+  const refreshValid = new Set(); // refresh tokens rotate: each works once
 
   const issue = () => { issued += 1; const t = `access-${generation}-${issued}`; valid.add(t); return t; };
-  const session = () => ({ did, handle, accessJwt: issue(), refreshJwt: 'refresh-token' });
+  const session = () => { refreshIssued += 1; const r = `refresh-${refreshIssued}`; refreshValid.add(r); return { did, handle, accessJwt: issue(), refreshJwt: r }; };
 
   // `records` shows what the repo holds: uri -> record value.
   const records = new Map();
@@ -57,7 +59,7 @@ export async function startBlueskyStandin({ handle, did = 'did:plc:standinaccoun
       return json(200, session());
     }
     if (pathname === '/xrpc/com.atproto.server.refreshSession') {
-      if (auth !== 'refresh-token') return xerr(400, 'InvalidToken', 'Bad refresh token');
+      if (!refreshValid.delete(auth)) return xerr(400, 'InvalidToken', 'Bad refresh token');
       return json(200, session());
     }
     if (!pathname.startsWith('/xrpc/com.atproto.repo.')) return xerr(404, 'MethodNotImplemented', 'No such method');

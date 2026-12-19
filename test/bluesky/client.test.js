@@ -175,4 +175,87 @@ describe('bluesky client', () => {
     assert.ok(s.calls.length > 0);
     assert.ok(!JSON.stringify(s.calls).includes(PASSWORD));
   });
+
+  it('two concurrent calls on an expired session share one refresh', async () => {
+    const s = await start();
+    const c = await connect(s);
+    s.expireAccessTokens();
+    const [a, b] = await Promise.all([
+      c.createRecord({ collection: 'a.b.c', rkey: 'p1', record: {} }),
+      c.getRecord({ collection: 'a.b.c', rkey: 'p2' }),
+    ]);
+    assert.ok(a.uri);
+    assert.equal(b, null);
+    assert.equal(s.calls.filter((x) => x.path.endsWith('refreshSession')).length, 1);
+    assert.ok(s.calls.filter((x) => x.path.endsWith('refreshSession')).every((x) => x.status === 200));
+  });
+
+  it('a hung server is Network after the timeout', async () => {
+    const hang = (url, init) => new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    });
+    await assert.rejects(
+      createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: hang, timeoutMs: 20 }),
+      (e) => e.code === 'Network' && /time/i.test(e.message),
+    );
+  });
+
+  describe('the account identity is checked', () => {
+    function identityFetch({ did, doc }) {
+      const seen = [];
+      const fn = async (url) => {
+        seen.push(String(url));
+        const u = String(url);
+        const reply = (b) => new Response(JSON.stringify(b), { status: 200 });
+        if (u.includes('resolveHandle')) return reply({ did });
+        if (u.includes('createSession')) return reply({ did, handle: HANDLE, accessJwt: 'a', refreshJwt: 'r' });
+        return reply(doc);
+      };
+      return { fn, seen };
+    }
+    const pdsDoc = (id, endpoint) => ({ id, service: [{ id: '#atproto_pds', serviceEndpoint: endpoint }] });
+
+    it('refuses a path-form did:web', async () => {
+      const did = 'did:web:example.test:user:x';
+      const { fn } = identityFetch({ did, doc: pdsDoc(did, 'https://pds.example.test') });
+      await assert.rejects(createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: fn }),
+        (e) => e instanceof BlueskyError && e.code === 'Other' && /did:web/.test(e.message));
+    });
+
+    it('refuses a malformed did:web without a bare URIError', async () => {
+      const did = 'did:web:%E0%A4%A';
+      const { fn } = identityFetch({ did, doc: pdsDoc(did, 'https://pds.example.test') });
+      await assert.rejects(createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: fn }),
+        (e) => e instanceof BlueskyError && e.code === 'Other');
+    });
+
+    it('refuses a DID document for a different id', async () => {
+      const { fn } = identityFetch({ did: DID, doc: pdsDoc('did:plc:someoneelse', 'https://pds.example.test') });
+      await assert.rejects(createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: fn }),
+        (e) => e instanceof BlueskyError && e.code === 'Other');
+    });
+
+    it('never sends the password to a plain http PDS', async () => {
+      const { fn, seen } = identityFetch({ did: DID, doc: pdsDoc(DID, 'http://pds.example.test') });
+      await assert.rejects(createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: fn }),
+        (e) => e instanceof BlueskyError && e.code === 'Other' && /https/.test(e.message));
+      assert.ok(!seen.some((u) => u.includes('createSession')));
+    });
+  });
+
+  it('a 200 with an empty body is a BlueskyError, not a TypeError', async () => {
+    const s = await start();
+    const c = await connect({ fetch: async (url, init) => String(url).includes('createRecord')
+      ? new Response('null', { status: 200 }) : s.fetch(url, init) });
+    await assert.rejects(c.createRecord({ collection: 'a.b.c', rkey: 'k', record: {} }),
+      (e) => e instanceof BlueskyError && e.code === 'Other');
+  });
+
+  it('credential-bearing posts refuse redirects', async () => {
+    const s = await start();
+    const inits = [];
+    await connect({ fetch: (url, init) => { inits.push([String(url), init]); return s.fetch(url, init); } });
+    const sess = inits.find(([u]) => u.includes('createSession'));
+    assert.equal(sess[1].redirect, 'error');
+  });
 });

@@ -19,6 +19,10 @@ const NO_PUBLISHED_MANIFEST = new Set(['@profpowell/border-wc']);
 // Added to Vanilla Breeze after the installed manifest was generated; its `attributes` hint stands in.
 const NOT_IN_MANIFEST_YET = new Set(['social-links', 'social-feed', 'item-card']);
 
+// Attributes newer than the installed VB manifest: their hint carries `newer: true` and is added.
+const NEWER_THAN_MANIFEST = { 'theme-picker': new Set(['scope', 'data-label-panel', 'data-label-trigger']) };
+const newerOk = (tag, name) => NEWER_THAN_MANIFEST[tag]?.has(name) ?? false;
+
 const elements = CATALOG.flatMap((e) => e.elements.map((el) => ({ pkg: e.package, el })));
 
 function manifestFor(pkg) {
@@ -35,7 +39,7 @@ describe('component catalog', () => {
     assert.equal(vb.bundled, true);
     assert.deepEqual(vb.elements.map((e) => e.tag).sort(), [
       'accordion-wc', 'audio-player', 'carousel-wc', 'diagram-wc', 'foot-notes', 'geo-map',
-      'image-gallery', 'item-card', 'qr-code', 'social-embed', 'social-feed', 'social-links', 'video-player', 'youtube-player',
+      'image-gallery', 'item-card', 'qr-code', 'social-embed', 'social-feed', 'social-links', 'theme-picker', 'video-player', 'youtube-player',
     ]);
   });
 
@@ -87,7 +91,7 @@ describe('component catalog', () => {
       for (const el of entry.elements.filter((e) => e.attributes)) {
         if (!manifest.has(el.tag)) continue;
         const names = new Set(manifest.get(el.tag).attributes.map((a) => a.name));
-        for (const a of el.attributes) assert.ok(names.has(a.name), `${el.tag} hint ${a.name} not in its manifest`);
+        for (const a of el.attributes) assert.ok(names.has(a.name) || (a.newer === true && newerOk(el.tag, a.name)), `${el.tag} hint ${a.name} not in its manifest`);
       }
     }
   });
@@ -99,8 +103,8 @@ describe('component catalog', () => {
       for (const el of entry.elements) {
         if (!manifest.has(el.tag)) continue;
         const names = new Set(manifest.get(el.tag).attributes.map((a) => a.name));
-        for (const k of Object.keys(el.defaults)) assert.ok(names.has(k), `${el.tag} default ${k} not declared`);
-        for (const k of el.advanced) assert.ok(names.has(k), `${el.tag} advanced ${k} not declared`);
+        for (const k of Object.keys(el.defaults)) assert.ok(names.has(k) || newerOk(el.tag, k), `${el.tag} default ${k} not declared`);
+        for (const k of el.advanced) assert.ok(names.has(k) || newerOk(el.tag, k), `${el.tag} advanced ${k} not declared`);
       }
     }
   });

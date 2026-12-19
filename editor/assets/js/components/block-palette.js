@@ -181,7 +181,7 @@ const COMPONENT_ICON_GLYPHS = {
   accordion: '\u25be', audio: '\u266b', blink: '\u2733', browser: '\u25a3', carousel: '\u21c4',
   code: '<>', diagram: '\u25c7', 'edit-image': '\u270e', file: '\u2399', footnote: '\u2020',
   frame: '\u25a2', gallery: '\u25a6', image: '\u25a7', map: '\u2316', marquee: '\u21e0',
-  play: '\u25b6', qr: '\u25a9', share: '\u21aa', terminal: '>_', video: '\u25b6', youtube: '\u25b6',
+  palette: '\u25d0', play: '\u25b6', qr: '\u25a9', share: '\u21aa', terminal: '>_', video: '\u25b6', youtube: '\u25b6',
 };
 
 const CATEGORY_LABELS = {

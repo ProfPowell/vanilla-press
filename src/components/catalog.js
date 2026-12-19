@@ -18,7 +18,9 @@
 /**
  * `attributes` (optional) is only for packages whose published tarball has no
  * custom-elements.json: their README attribute table, in AttrDef shape. It is
- * used when the manifest declares nothing for the tag; a manifest wins.
+ * used when the manifest declares nothing for the tag; a manifest wins, except that
+ * a hint attribute marked `newer: true` that it lacks is added (an attribute newer than
+ * the installed manifest).
  * @typedef {ElementHint & { attributes?: import('./manifest.js').AttrDef[] }} CatalogElement
  */
 /** @typedef {{ package: string, bundled?: boolean, elements: CatalogElement[] }} CatalogEntry */
@@ -300,6 +302,23 @@ export const CATALOG = [
         attributes: [
           { name: 'catalog', type: 'catalog-item', description: 'The collection and the item the card shows.' },
           { name: 'item', type: 'catalog-item' },
+        ],
+      },
+      {
+        // Page-only by default: scope="page" keeps a reader's choices on this page and
+        // unsaved. Older VB manifests lack `scope` and the data-label-* names, so the
+        // hint's attributes are added to whatever the manifest declares.
+        tag: 'theme-picker', label: 'Theme picker', icon: 'palette', group: 'Layout',
+        description: "Lets readers change this page's theme.",
+        kind: 'none', defaults: { scope: 'page', variant: 'popover' },
+        advanced: ['swatches', 'data-label-panel', 'data-label-trigger'],
+        attributes: [
+          { name: 'scope', newer: true, type: 'string', enum: ['site', 'page'], default: 'site', description: 'page: choices change only this page and are not saved' },
+          { name: 'themes', type: 'string', description: 'Space-separated theme ids to offer, in that order (default: every theme).' },
+          { name: 'variant', type: 'string', enum: ['popover', 'inline'], default: 'popover', description: 'How the picker shows (default popover).' },
+          { name: 'swatches', type: 'boolean', description: 'Show a grid of swatches instead of a list; meant for a short themes list.' },
+          { name: 'data-label-panel', newer: true, type: 'string', description: 'Replaces the panel heading text.' },
+          { name: 'data-label-trigger', newer: true, type: 'string', description: 'Replaces the trigger button text.' },
         ],
       },
       {

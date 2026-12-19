@@ -33,7 +33,9 @@ export const noManifestNote = (pkg) =>
  * An element's attributes. The manifest decides which exist; a catalog hint
  * that names one supplies its type, choices and description, since published
  * manifests can list attributes untyped (R17). With no manifest attributes the
- * hint stands in whole (R13).
+ * hint stands in whole (R13). A hint attribute marked `newer: true` that the
+ * manifest lacks is added, so an attribute newer than the installed manifest is
+ * still described.
  * @param {AttrDef[]|undefined} fromManifest
  * @param {AttrDef[]|undefined} hints
  * @returns {AttrDef[]}
@@ -41,7 +43,10 @@ export const noManifestNote = (pkg) =>
 function mergeAttributes(fromManifest, hints = []) {
   if (!fromManifest?.length) return hints;
   const byName = new Map(hints.map((h) => [h.name, h]));
-  return fromManifest.map((a) => (byName.has(a.name) ? { ...a, ...byName.get(a.name) } : a));
+  const merged = fromManifest.map((a) => (byName.has(a.name) ? { ...a, ...byName.get(a.name) } : a));
+  // A hint attribute the manifest lacks (a newer VB attribute) is added after the manifest's
+  const declared = new Set(fromManifest.map((a) => a.name));
+  return [...merged, ...hints.filter((h) => h.newer && !declared.has(h.name))];
 }
 
 function readJson(file) {

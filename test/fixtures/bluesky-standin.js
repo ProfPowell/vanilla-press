@@ -15,7 +15,7 @@ function fakeCid(value) {
 
 /**
  * @param {{ handle: string, did?: string, password: string, port?: number, onCall?: (c: object) => void }} opts
- * @returns {Promise<{ url: string, fetch: typeof fetch, records: Map<string, object>, calls: object[], blobs: Map<string, Uint8Array>, expireAccessTokens(): void, close(): Promise<void> }>}
+ * @returns {Promise<{ url: string, fetch: typeof fetch, records: Map<string, object>, calls: object[], blobs: Map<string, Uint8Array>, failNext(op: string, opts?: object): void, expireAccessTokens(): void, close(): Promise<void> }>}
  */
 export async function startBlueskyStandin({ handle, did = 'did:plc:standinaccount0000000000', password, port = 0, onCall } = {}) {
   /** @type {Map<string, {cid: string, value: object}>} */
@@ -28,6 +28,8 @@ export async function startBlueskyStandin({ handle, did = 'did:plc:standinaccoun
   let issued = 0;
   let refreshIssued = 0;
   const refreshValid = new Set(); // refresh tokens rotate: each works once
+  /** One-shot failures: { op, when, status, error } (see failNext). */
+  const failures = [];
 
   const issue = () => { issued += 1; const t = `access-${generation}-${issued}`; valid.add(t); return t; };
   const session = () => { refreshIssued += 1; const r = `refresh-${refreshIssued}`; refreshValid.add(r); return { did, handle, accessJwt: issue(), refreshJwt: r }; };
@@ -67,6 +69,11 @@ export async function startBlueskyStandin({ handle, did = 'did:plc:standinaccoun
       return auth.startsWith('access-') ? xerr(400, 'ExpiredToken', 'Token has expired') : xerr(401, 'AuthenticationRequired', 'Authentication Required');
     }
     const op = pathname.slice('/xrpc/com.atproto.repo.'.length);
+    const failAt = failures.findIndex((f) => f.op === op && (!f.when || f.when(body)));
+    if (failAt >= 0) {
+      const [f] = failures.splice(failAt, 1);
+      return xerr(f.status, f.error, 'Failed on purpose by the stand-in');
+    }
     const uriOf = (c, r) => `at://${did}/${c}/${r}`;
     if (op === 'uploadBlob') {
       const cid = fakeCid([...raw]);
@@ -145,6 +152,12 @@ export async function startBlueskyStandin({ handle, did = 'did:plc:standinaccoun
     records,
     blobs,
     calls,
+    /**
+     * Make the next repo call `op` (e.g. 'createRecord') fail once; `when(body)` picks which call.
+     * @param {string} op
+     * @param {{ when?: (body: any) => boolean, status?: number, error?: string }} [opts]
+     */
+    failNext(op, { when, status = 500, error = 'InternalServerError' } = {}) { failures.push({ op, when, status, error }); },
     /** Make every access token issued so far answer ExpiredToken. */
     expireAccessTokens() { generation += 1; valid = new Set(); },
     close() { server.closeAllConnections?.(); return new Promise((resolve) => server.close(() => resolve())); },

@@ -41,6 +41,8 @@ export function migrate(db) {
   db.pragma('foreign_keys = ON');
 
   const schema = readFileSync(SCHEMA_PATH, 'utf-8');
+  // New tables (e.g. bluesky_shares) are CREATE TABLE IF NOT EXISTS in schema.sql,
+  // so running it adds them to existing databases too.
   db.exec(schema);
 
   // Columns added after the first release go here, so existing databases get them.

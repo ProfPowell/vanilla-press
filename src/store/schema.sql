@@ -134,3 +134,20 @@ CREATE TABLE IF NOT EXISTS catalog_items (
   published   TEXT,
   UNIQUE(catalog_id, slug)
 );
+
+-- Bluesky shares: posts reserved (record key and uri chosen) before sending, so a
+-- retry never posts twice. Existing databases get this table from the IF NOT EXISTS.
+CREATE TABLE IF NOT EXISTS bluesky_shares (
+  id        TEXT PRIMARY KEY,
+  doc_id    TEXT NOT NULL,
+  kind      TEXT NOT NULL,    -- 'short' | 'card' | 'thread'
+  status    TEXT NOT NULL,    -- 'reserved' | 'sent' | 'failed' | 'dropped' | 'deleted'
+  posts     TEXT NOT NULL,    -- JSON SharePost[]: PlannedPost & { rkey, uri, cid }
+  armed     INTEGER NOT NULL DEFAULT 0,
+  error     TEXT,
+  created   TEXT NOT NULL,
+  updated   TEXT NOT NULL,
+  sent_at   TEXT,
+  edited_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bluesky_shares_doc ON bluesky_shares(doc_id);

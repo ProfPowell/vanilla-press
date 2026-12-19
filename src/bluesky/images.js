@@ -15,6 +15,10 @@ export const MAX_BLOB_BYTES = 1_000_000;
 const EDGES = [2000, 1600, 1200];
 const QUALITIES = [80, 70];
 
+const EXTENSIONS = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp',
+  'image/heic': 'heic', 'image/heif': 'heif', 'image/tiff': 'tiff', 'image/bmp': 'bmp', 'image/avif': 'avif',
+};
 const execFileP = promisify(execFile);
 const defaultRun = async (cmd, args) => { await execFileP(cmd, args); };
 
@@ -28,7 +32,8 @@ export async function fitForBluesky(bytes, mimeType, { run = defaultRun } = {}) 
   if (bytes.length <= MAX_BLOB_BYTES) return { bytes, mimeType };
   const dir = await mkdtemp(join(tmpdir(), 'vp-bsky-img-'));
   try {
-    const input = join(dir, 'in');
+    // sips goes by the extension, so give the input the one its type has.
+    const input = join(dir, `in.${EXTENSIONS[String(mimeType).toLowerCase()] || 'img'}`);
     await writeFile(input, bytes);
     for (const edge of EDGES) {
       for (const q of QUALITIES) {

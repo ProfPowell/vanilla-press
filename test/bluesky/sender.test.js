@@ -101,6 +101,62 @@ describe('bluesky sender', () => {
     assert.equal(creates().length, 1);
   });
 
+  it('two sends at once post each record once', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'thread', did: DID, armed: true, posts: [post('one 1/2'), post('two 2/2')] });
+    const [a, b] = await Promise.all([
+      sendShare({ db, share, client, readMedia: noMedia, now: NOW }),
+      sendShare({ db, share, client, readMedia: noMedia, now: NOW }),
+    ]);
+    assert.equal(a.status, 'sent');
+    assert.deepEqual(b, a);
+    assert.equal(standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.repo.createRecord')).length, 2);
+    assert.equal(standin.records.size, 2);
+  });
+
+  it('starts from the saved share, not the one it was handed', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'thread', did: DID, armed: true, posts: [post('one 1/2'), post('two 2/2')] });
+    await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const before = standin.calls.length;
+    const again = await sendShare({ db, share, client, readMedia: noMedia, now: NOW }); // `share` is stale: no cids
+    assert.equal(again.status, 'sent');
+    assert.deepEqual(standin.calls.slice(before), []);
+  });
+
+  it('a duplicate answered as a plain error still counts as sent', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hello')] });
+    const made = await client.createRecord({ collection: 'app.bsky.feed.post', rkey: share.posts[0].rkey, record: { $type: 'app.bsky.feed.post', text: 'hello', createdAt: NOW().toISOString() } });
+    // The record appears between VP's check and its create; this PDS answers a generic 400.
+    const realGet = client.getRecord;
+    let gets = 0;
+    client.getRecord = async (a) => { gets += 1; return gets === 1 ? null : realGet(a); };
+    standin.failNext('createRecord', { status: 400, error: 'InvalidRequest' });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.posts[0].cid, made.cid);
+  });
+
+  it('a plain error for a record that does not exist fails the share', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hello')] });
+    standin.failNext('createRecord', { status: 400, error: 'InvalidRequest' });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    assert.equal(done.status, 'failed');
+    assert.match(done.error, /InvalidRequest/);
+    assert.equal(standin.records.size, 0);
+  });
+
+  it('a post that already exists is not uploaded again', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('cat', { images: [{ src: '/media/cat.png', alt: 'A cat' }] })] });
+    await client.createRecord({ collection: 'app.bsky.feed.post', rkey: share.posts[0].rkey, record: { $type: 'app.bsky.feed.post', text: 'cat', createdAt: NOW().toISOString() } });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    assert.equal(done.status, 'sent');
+    assert.equal(standin.blobs.size, 0);
+  });
+
   it('an unresolved mention stays plain text', async () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hi @nobody.example and @tester.test')] });
@@ -176,6 +232,7 @@ describe('fitForBluesky', () => {
     const runs = [];
     const run = async (cmd, args) => {
       assert.equal(cmd, 'sips');
+      assert.match(args[8], /\.png$/);
       assert.deepEqual([args[0], args[2], args[3], args[4], args[5], args[6]], ['-Z', '-s', 'format', 'jpeg', '-s', 'formatOptions']);
       runs.push([args[1], args[7]]);
       const fits = args[1] === '1600' && args[7] === '70';

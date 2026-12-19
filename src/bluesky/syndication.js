@@ -51,7 +51,9 @@ export function writeSyndication(siteDir, entries) {
 }
 
 /**
- * Entries for a share's posts that exist on Bluesky (have a uri and cid).
+ * Entries for every post of a share that has a uri, reserved or sent: a long
+ * post's reserved uris go into the publish commit before sending, so the
+ * deploy's notes sync skips them. An unused uri on the list is harmless.
  * `part` is the post's 1-based position in the share.
  * @param {{ posts: Array<{ uri: string|null, cid: string|null }> }} share
  * @param {string} page e.g. "/notes/n-20261219-120000/"
@@ -60,6 +62,6 @@ export function writeSyndication(siteDir, entries) {
 export function entriesFor(share, page) {
   return share.posts
     .map((p, i) => ({ p, part: i + 1 }))
-    .filter(({ p }) => p.uri && p.cid)
+    .filter(({ p }) => p.uri)
     .map(({ p, part }) => ({ uri: p.uri, page, part }));
 }

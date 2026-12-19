@@ -50,17 +50,17 @@ describe('bluesky syndication file', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('entriesFor lists the posts that exist, numbered by position', () => {
+  it('entriesFor lists every post with a uri, reserved or sent, numbered by position', () => {
     const share = {
       posts: [
         { text: 'a', rkey: 'r1', uri: uri('r1'), cid: 'c1' },
-        { text: 'b', rkey: 'r2', uri: uri('r2'), cid: 'c2' },
+        { text: 'b', rkey: 'r2', uri: null, cid: null },
         { text: 'c', rkey: 'r3', uri: uri('r3'), cid: null },
       ],
     };
     assert.deepEqual(entriesFor(share, '/notes/x/'), [
       { uri: uri('r1'), page: '/notes/x/', part: 1 },
-      { uri: uri('r2'), page: '/notes/x/', part: 2 },
+      { uri: uri('r3'), page: '/notes/x/', part: 3 },
     ]);
   });
 });

@@ -9,7 +9,7 @@
 import { findFacets } from './text.js';
 import { BlueskyError } from './client.js';
 import { fitForBluesky } from './images.js';
-import { updateShare, POST_COLLECTION } from './shares.js';
+import { getShare, updateShare, POST_COLLECTION } from './shares.js';
 
 const FEATURE = {
   link: (v) => ({ $type: 'app.bsky.richtext.facet#link', uri: v }),
@@ -53,20 +53,32 @@ async function embedFor(post, deps) {
   return null;
 }
 
-/** Create the record, or read it back if a previous send already made it. */
+/** Errors that say nothing about whether the record exists: never read back on these. */
+const NO_READ_BACK = new Set(['AuthFailed', 'RateLimited', 'Network']);
+
+/**
+ * Create the record, or read it back if a previous send already made it. A PDS
+ * may answer a duplicate key with a plain error, so any refusal other than
+ * sign-in, rate limit or network is checked against what the repo holds.
+ */
 async function createOrFind(client, rkey, record) {
   try {
     return await client.createRecord({ collection: POST_COLLECTION, rkey, record });
   } catch (e) {
-    if (!(e instanceof BlueskyError) || e.code !== 'RecordExists') throw e;
+    if (!(e instanceof BlueskyError) || NO_READ_BACK.has(e.code)) throw e;
     const found = await client.getRecord({ collection: POST_COLLECTION, rkey });
     if (!found) throw e;
     return { uri: found.uri, cid: found.cid };
   }
 }
 
+/** Sends running now, by share id: a second send of the same share joins the first. */
+const inFlight = new Map();
+
 /**
- * Send the posts of a share that have no cid yet, in order.
+ * Send the posts of a share that have no cid yet, in order. Works from the
+ * saved share (the one passed in may be stale); a send of a share that is
+ * already being sent returns that send's result.
  * @param {{
  *   db: import('better-sqlite3').Database,
  *   share: import('./shares.js').Share,
@@ -77,7 +89,18 @@ async function createOrFind(client, rkey, record) {
  * }} opts
  * @returns {Promise<import('./shares.js').Share>}
  */
-export async function sendShare({ db, share, client, readMedia, fitImage = fitForBluesky, now = () => new Date() }) {
+export function sendShare(opts) {
+  const id = opts.share.id;
+  const running = inFlight.get(id);
+  if (running) return running;
+  const p = send(opts).finally(() => inFlight.delete(id));
+  inFlight.set(id, p);
+  return p;
+}
+
+async function send({ db, share: given, client, readMedia, fitImage = fitForBluesky, now = () => new Date() }) {
+  const share = getShare(db, given.id);
+  if (!share) throw new Error('There is no such share.');
   if (share.status === 'dropped' || share.status === 'deleted') throw new Error(`This share was ${share.status}, so it is not sent.`);
   const posts = share.posts.map((p) => ({ ...p }));
   const deps = { client, readMedia, fitImage };
@@ -89,17 +112,21 @@ export async function sendShare({ db, share, client, readMedia, fitImage = fitFo
     for (let i = 0; i < posts.length; i += 1) {
       const post = posts[i];
       if (post.cid) continue;
-      const record = { $type: 'app.bsky.feed.post', text: post.text, createdAt: now().toISOString(), langs: ['en'] };
-      const facets = await facetsFor(post.text, client);
-      if (facets.length) record.facets = facets;
-      if (i > 0) {
-        const root = posts[0];
-        const parent = posts[i - 1];
-        record.reply = { root: { uri: root.uri, cid: root.cid }, parent: { uri: parent.uri, cid: parent.cid } };
+      // Already there (an earlier send got through, but its answer was lost)? Keep it; upload nothing.
+      let made = await client.getRecord({ collection: POST_COLLECTION, rkey: post.rkey });
+      if (!made) {
+        const record = { $type: 'app.bsky.feed.post', text: post.text, createdAt: now().toISOString(), langs: ['en'] };
+        const facets = await facetsFor(post.text, client);
+        if (facets.length) record.facets = facets;
+        if (i > 0) {
+          const root = posts[0];
+          const parent = posts[i - 1];
+          record.reply = { root: { uri: root.uri, cid: root.cid }, parent: { uri: parent.uri, cid: parent.cid } };
+        }
+        const embed = await embedFor(post, deps);
+        if (embed) record.embed = embed;
+        made = await createOrFind(client, post.rkey, record);
       }
-      const embed = await embedFor(post, deps);
-      if (embed) record.embed = embed;
-      const made = await createOrFind(client, post.rkey, record);
       posts[i] = { ...post, uri: made.uri, cid: made.cid };
       // Save after every post, so a crash part-way keeps what was sent.
       updateShare(db, share.id, { posts, updated: now().toISOString() });

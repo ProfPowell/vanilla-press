@@ -1,5 +1,5 @@
 /**
- * <theme-picker> — dropdown to select and preview Vanilla Breeze themes.
+ * <vp-theme-picker> — dropdown to select and preview Vanilla Breeze themes.
  *
  * Lists themes from GET /api/themes, sets `data-theme` on the editor
  * content pane (not the whole page), loads the theme's stylesheet from
@@ -106,4 +106,4 @@ export class ThemePicker extends HTMLElement {
   }
 }
 
-customElements.define('theme-picker', ThemePicker);
+customElements.define('vp-theme-picker', ThemePicker);

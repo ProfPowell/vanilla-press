@@ -91,7 +91,7 @@
       <div class="fixture-tools" data-fixture-tools>
         <p class="site-label" data-site-label></p>
         <doc-browser></doc-browser>
-        <theme-picker></theme-picker>
+        <vp-theme-picker></vp-theme-picker>
       </div>
     </div>
     <ast-inspector hidden></ast-inspector>
@@ -101,8 +101,8 @@
 
 <script type="module" src="assets/js/editor.js"></script>
 <!-- Vanilla Breeze's own elements (the bundled components) are live in the
-     editor. After editor.js: VB also ships a <theme-picker>, and its registry
-     skips a tag that is already defined, so the editor's own picker wins. -->
+     editor. The editor's own control is <vp-theme-picker>, so the tag
+     <theme-picker> stays free for posts. -->
 <script type="module" src="/assets/vb/vanilla-breeze.js"></script>
 </body>
 </html>

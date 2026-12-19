@@ -271,15 +271,20 @@ describe('applyPaneTheme keeps the writing area unbranded', () => {
   });
 });
 
-describe('<theme-picker> (vp serve) keeps the writing area unbranded', () => {
+describe('<vp-theme-picker> (vp serve) keeps the writing area unbranded', () => {
   it('the default theme sets data-theme="" on the pane, not no attribute', async () => {
     const saved = Object.fromEntries(['HTMLElement', 'customElements', 'document'].map((k) => [k, globalThis[k]]));
     const doc = fakeDoc();
     globalThis.HTMLElement = class {};
-    globalThis.customElements = { define() {} };
+    const defined = [];
+    globalThis.customElements = { define(name) { defined.push(name); } };
     globalThis.document = doc;
     try {
       const { ThemePicker } = await import('../../editor/assets/js/components/theme-picker.js');
+      assert.deepEqual(defined, ['vp-theme-picker'], 'defines vp-theme-picker, leaves theme-picker free');
+      const html = readFileSync(new URL('../../editor/index.html', import.meta.url), 'utf8');
+      assert.match(html, /<vp-theme-picker><\/vp-theme-picker>/);
+      assert.doesNotMatch(html, /<theme-picker><\/theme-picker>/);
       const picker = new ThemePicker();
       picker._themes = [{ id: 'default' }, { id: 'swiss', file: 'swiss.css' }];
       picker.setTheme('swiss');

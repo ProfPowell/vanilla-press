@@ -1,5 +1,5 @@
 /* Theme picker styles */
-theme-picker {
+vp-theme-picker {
   display: block;
   padding: var(--size-s) var(--size-m);
   border-bottom: 1px solid var(--color-border);

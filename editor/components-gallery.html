@@ -128,7 +128,7 @@ for (const d of all) await renderItem(d);
 status.textContent = `${all.length} elements`;
 
 // The bundled elements need the Vanilla Breeze script. The gallery defines no
-// <theme-picker>, so there is no clash with VB's own.
+// <vp-theme-picker>; the <theme-picker> tag stays free for VB's own.
 await import('/assets/vb/vanilla-breeze.js');
 </script>
 </body>

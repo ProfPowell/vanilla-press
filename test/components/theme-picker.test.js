@@ -40,6 +40,11 @@ describe('theme-picker: catalog', () => {
     assert.equal(by.swatches.type, 'boolean');
     assert.ok(by['data-label-panel'] && by['data-label-trigger']);
   });
+  it('never leaks the catalog-only `newer` marker into the described attributes', () => {
+    const attrs = index().get('theme-picker').attributes;
+    assert.ok(attrs.length > 0);
+    for (const a of attrs) assert.ok(!('newer' in a), `${a.name} carries newer`);
+  });
   it('inserts with scope page and variant popover', () => {
     assert.deepEqual(initialAttrs(index().get('theme-picker')).attrs, { scope: 'page', variant: 'popover' });
   });

@@ -41,12 +41,14 @@ export const noManifestNote = (pkg) =>
  * @returns {AttrDef[]}
  */
 function mergeAttributes(fromManifest, hints = []) {
-  if (!fromManifest?.length) return hints;
+  // `newer` is catalog bookkeeping; it never reaches a described attribute.
+  const strip = ({ newer, ...rest }) => rest;
+  if (!fromManifest?.length) return hints.map(strip);
   const byName = new Map(hints.map((h) => [h.name, h]));
   const merged = fromManifest.map((a) => (byName.has(a.name) ? { ...a, ...byName.get(a.name) } : a));
   // A hint attribute the manifest lacks (a newer VB attribute) is added after the manifest's
   const declared = new Set(fromManifest.map((a) => a.name));
-  return [...merged, ...hints.filter((h) => h.newer && !declared.has(h.name))];
+  return [...merged, ...hints.filter((h) => h.newer && !declared.has(h.name))].map(strip);
 }
 
 function readJson(file) {

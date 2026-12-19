@@ -105,6 +105,10 @@ class BaseComponentView {
     this.note.contentEditable = 'false';
 
     this.el = createComponentElement(node.attrs.tag, node.attrs.attrs);
+    // VB's picker calls ThemeManager, which writes data-theme/data-mode on the
+    // editor's own <html>. Show it, but take no clicks: its settings are edited
+    // in the inspector.
+    if (node.attrs.tag === 'theme-picker') this.el.setAttribute('inert', '');
     if (kind === 'leaf') {
       this.dom.contentEditable = 'false';
       setComponentValue(this.el, node.attrs.value, node.attrs.wrap);

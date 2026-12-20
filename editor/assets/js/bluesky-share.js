@@ -14,6 +14,7 @@ const DEBOUNCE_MS = 300;
 let counter = 0;
 
 export const NOT_EDITED_LINE = 'Updated. The Bluesky post stays as first sent.';
+export const NOT_DELETED_LINE = "Unpublished. Some Bluesky posts couldn't be deleted.";
 export const SENT_ONCE_LIVE = 'Sent once the page is live.';
 
 /** Shares that still count: not dropped, not deleted. */
@@ -186,3 +187,14 @@ export function createShareChoice({ api, docId, access, delayMs = DEBOUNCE_MS })
     },
   };
 }
+
+/**
+ * Whether a refused call should ask "Publish anyway?": only a first Publish of a short post, once.
+ * @param {{ action: string, err: { status?: number, data?: Object }, share?: { kind?: string, later?: boolean }|null }} o
+ */
+export function asksPublishAnyway({ action, err, share }) {
+  return action === 'publish' && err?.status === 409 && err.data?.error === 'bluesky' && share?.kind === 'short' && !share.later;
+}
+
+/** The status line when an Update went on the site but Bluesky refused the edit. */
+export const updateRefusedLine = (message) => `Updated on your site. Bluesky didn't take the edit: ${String(message || 'it could not be sent').replace(/\.+$/, '')}.`;

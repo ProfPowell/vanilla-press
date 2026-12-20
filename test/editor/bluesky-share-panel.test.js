@@ -147,3 +147,24 @@ describe('prompts and status lines', () => {
     assert.equal(mod.updateShare({ meta: POST, shares: [{ kind: 'card', status: 'sent' }] }), null);
   });
 });
+
+describe('Bluesky refusals by action', () => {
+  const refusal = { status: 409, data: { error: 'bluesky', message: 'Down.' } };
+  it('only a Publish of a short post asks to publish anyway, once', () => {
+    const short = { kind: 'short' };
+    assert.equal(mod.asksPublishAnyway({ action: 'publish', err: refusal, share: short }), true);
+    assert.equal(mod.asksPublishAnyway({ action: 'update', err: refusal, share: short }), false);
+    assert.equal(mod.asksPublishAnyway({ action: 'publish', err: refusal, share: { kind: 'short', later: true } }), false);
+    assert.equal(mod.asksPublishAnyway({ action: 'publish', err: { status: 409, data: {} }, share: short }), false);
+  });
+
+  it('an Update that Bluesky refused says so on a status line', () => {
+    assert.equal(mod.updateRefusedLine('Down.'), "Updated on your site. Bluesky didn't take the edit: Down.");
+    assert.equal(mod.updateRefusedLine('Down'), "Updated on your site. Bluesky didn't take the edit: Down.");
+  });
+
+  it('an Unpublish that could not delete everything says so', () => {
+    assert.equal(mod.NOT_DELETED_LINE, "Unpublished. Some Bluesky posts couldn't be deleted.");
+  });
+});
+

@@ -41,7 +41,7 @@ import { toBlockAst, toRegionsAst } from './ast.js';
 import { altWarnings, altWarningText, accessWarningText, cardWarningText } from './alt-check.js';
 import { isShortPost, publishLabel, blueskyReady, getShareable } from './short-post.js';
 import {
-  offerShare, createShareChoice, deleteChoice, failureAsk, publishShare, updateShare, hasSent, NOT_EDITED_LINE,
+  offerShare, createShareChoice, deleteChoice, failureAsk, asksPublishAnyway, updateRefusedLine, NOT_DELETED_LINE, publishShare, updateShare, hasSent, NOT_EDITED_LINE,
 } from './bluesky-share.js';
 import { paneTheme, applyPaneTheme, siteThemes } from './pane-theme.js';
 
@@ -503,14 +503,17 @@ async function runAction(action, { deleteBluesky } = {}) {
         try {
           return await call.call(api, docId, { ...opts, ...extra });
         } catch (err) {
-          const sending = (extra.share || opts.share);
-          if (err?.status !== 409 || err.data?.error !== 'bluesky' || sending?.kind !== 'short' || sending.later) throw err;
+          if (action === 'update' && err?.status === 409 && err.data?.error === 'bluesky') {
+            return { bluesky409: err.data.message };
+          }
+          if (!asksPublishAnyway({ action, err, share: extra.share || opts.share })) throw err;
           if (!(await els.confirm.ask(failureAsk(String(err.data.message || 'it could not be sent').replace(/\.+$/, ''))))) return null;
           return attempt({ ...extra, share: { kind: 'short', later: true } });
         }
       };
       try {
         result = await attempt({});
+        if (result?.bluesky409 !== undefined) return show(els.actionState, updateRefusedLine(result.bluesky409), 'error');
         if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
       } catch (err) {
         // Media more restricted than the post: nothing was done; go on only if the owner confirms.
@@ -520,6 +523,7 @@ async function runAction(action, { deleteBluesky } = {}) {
           return show(els.actionState, `Not ${action === 'update' ? 'updated' : 'published'}`);
         }
         result = await attempt({ confirmAccessWarnings: true });
+        if (result?.bluesky409 !== undefined) return show(els.actionState, updateRefusedLine(result.bluesky409), 'error');
         if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
       }
     } catch (err) {
@@ -537,7 +541,7 @@ async function runAction(action, { deleteBluesky } = {}) {
     }
 
     if (result.status === 'saved') return show(els.actionState, 'Saved (not connected to GitHub)');
-    if (action === 'unpublish') return show(els.actionState, 'Unpublished', 'done');
+    if (action === 'unpublish') return show(els.actionState, result.blueskyNotDeleted ? NOT_DELETED_LINE : 'Unpublished', 'done');
     // A friends or private post is not on the public URL: there is nothing to poll.
     if (result.restricted) return show(els.actionState, restrictedDoneText(action, result.access), 'done');
     const note = result.blueskyNotEdited ? NOT_EDITED_LINE : '';

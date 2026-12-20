@@ -228,12 +228,18 @@ export async function setPublished({
   if (update && !wasPublished) throw new PublishRejectedError(422, { error: 'This post is not published: use Publish' });
   const kind = !publish ? 'unpublish' : wasPublished ? 'update' : 'publish';
   // Bluesky (publish/update only): a public post, from the account the site archives.
-  const shareKind = publish ? (shareRequest && shareRequest.kind) || 'none' : 'none';
+  let shareKind = publish ? (shareRequest && shareRequest.kind) || 'none' : 'none';
+  let skippedShare = false;
   const later = Boolean(shareRequest && shareRequest.later);
   const bsky = deps.bluesky || null;
   let did = null;
   let shareSiteUrl = null;
   if (!SHARE_KINDS.has(shareKind)) throw new PublishRejectedError(400, { error: 'Choose none, short, card or thread for Bluesky.' });
+  if (shareKind === 'short' && kind === 'update' && documentAccess(ws.siteDir, previous.meta) !== 'public') {
+    // The post is no longer public: Update goes on, and the post on Bluesky stays as it was sent.
+    shareKind = 'none';
+    skippedShare = true;
+  }
   if (shareKind !== 'none') {
     if (documentAccess(ws.siteDir, previous.meta) !== 'public') throw new PublishRejectedError(400, { error: ONLY_PUBLIC });
     if (shareKind === 'short' && previous.meta.collection !== 'notes') {
@@ -360,7 +366,7 @@ export async function setPublished({
   const shares = bsky ? sharesForDoc(db, docId) : [];
   let shared = null;
   let armShare = false;
-  let blueskyNotEdited = false;
+  let blueskyNotEdited = skippedShare;
   let blueskyNotDeleted = false;
   try {
     if (shareKind === 'short') {

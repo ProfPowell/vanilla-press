@@ -211,6 +211,28 @@ describe('Bluesky at Publish', () => {
     assert.equal(sharesForDoc(db, POST).length, 0);
   });
 
+  test('an Update of a sent short post that is no longer public leaves Bluesky as it is', async () => {
+    const ws = await setup();
+    const on = deps({ editsEnabled: () => true });
+    await setPublished({ ws, db, docId: NOTE, publish: true, share: { kind: 'short' }, deps: on });
+    const cur = getDocument(db, NOTE);
+    saveDocument(db, { ...cur, meta: { ...cur.meta, access: 'friends' } });
+    const res = await setPublished({ ws, db, docId: NOTE, publish: true, update: true, share: { kind: 'short' }, deps: on });
+    assert.equal(res.blueskyNotEdited, true);
+    assert.equal(calls('putRecord').length, 0);
+    assert.equal(posts().length, 1);
+  });
+
+  test('a first Publish of a friends-only short post still refuses with 400', async () => {
+    const ws = await setup();
+    const cur = getDocument(db, NOTE);
+    saveDocument(db, { ...cur, meta: { ...cur.meta, access: 'friends' } });
+    await assert.rejects(
+      setPublished({ ws, db, docId: NOTE, publish: true, share: { kind: 'short' }, deps: deps() }),
+      (err) => err instanceof PublishRejectedError && err.status === 400 && err.body.error === 'Only public posts can go to Bluesky.',
+    );
+  });
+
   function editNote(ws, text) {
     const cur = getDocument(db, NOTE);
     const next = saveDocument(db, { ...cur, blocks: [para(text)] });

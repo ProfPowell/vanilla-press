@@ -18,7 +18,7 @@ const FEATURE = {
 };
 
 /** Facets for one post's text. Mentions Bluesky can't resolve stay plain text. */
-async function facetsFor(text, client) {
+export async function facetsFor(text, client) {
   const out = [];
   for (const f of findFacets(text)) {
     let feature;
@@ -38,8 +38,12 @@ async function uploadImage(src, { client, readMedia, fitImage }) {
   return client.uploadBlob(fitted.bytes, fitted.mimeType);
 }
 
-/** The embed for a post: its images, else its link card, else none. */
-async function embedFor(post, deps) {
+/**
+ * The embed for a post: its images, else its link card, else none.
+ * @param {Object} post
+ * @param {{ client: Object, readMedia: Function, fitImage: Function }} deps
+ */
+export async function embedFor(post, deps) {
   if (post.images && post.images.length) {
     const images = [];
     for (const img of post.images) images.push({ alt: img.alt || '', image: await uploadImage(img.src, deps) });

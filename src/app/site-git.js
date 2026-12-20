@@ -30,6 +30,11 @@ export const THEME_PATHS = Object.freeze(['config/theme.json', 'src/assets/theme
  * Committed by Publish, Update and Unpublish, never by a backup.
  */
 export const FEED_SNAPSHOT_PATHS = Object.freeze(['data/social-feeds', 'data/notes']);
+/**
+ * Which Bluesky posts belong to which page: committed by Publish, Update and Unpublish,
+ * and alone by a late send (a short post sent from Not sent yet), never by a backup.
+ */
+export const SYNDICATION_PATHS = Object.freeze(['data/syndication.json']);
 /** The social accounts file: committed by Social saves only, never by a backup. */
 export const SOCIAL_PATHS = Object.freeze(['config/social.json']);
 /** The layouts and includes the layout editor writes: committed by Publish layout only, never by a backup. */

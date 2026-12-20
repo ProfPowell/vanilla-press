@@ -65,3 +65,34 @@ export function entriesFor(share, page) {
     .filter(({ p }) => p.uri)
     .map(({ p, part }) => ({ uri: p.uri, page, part }));
 }
+
+/**
+ * The entries the file should hold, given every share VP keeps. Entries whose
+ * uri no share holds were written by someone else and are kept as they are.
+ * A share's post is listed when it exists on Bluesky (it has a cid, and the
+ * share is not deleted), or, for a link card or thread, when it is reserved for
+ * a page that is published (the share reserved, failed or sent): those go out
+ * after the deploy, so their uris must be there first. A short post is listed
+ * once sent. Dropped, deleted and unpublished shares' unsent posts leave the file.
+ * @param {Entry[]} current
+ * @param {Array<{ docId: string, status: string, posts: Array<{ uri: string|null, cid: string|null }> }>} shares
+ * @param {(docId: string) => { page: string, published: boolean }|null} pageOf
+ * @returns {Entry[]}
+ */
+export function rebuildEntries(current, shares, pageOf) {
+  const managed = new Set(shares.flatMap((s) => s.posts.map((p) => p.uri).filter(Boolean)));
+  const out = current.filter((e) => !managed.has(e.uri));
+  const pageWas = new Map(current.map((e) => [e.uri, e.page]));
+  const LIVE = new Set(['reserved', 'failed', 'sent']);
+  for (const s of shares) {
+    if (s.status === 'deleted') continue;
+    const doc = pageOf(s.docId);
+    s.posts.forEach((p, i) => {
+      if (!p.uri) return;
+      if (!p.cid && !(s.kind !== 'short' && doc && doc.published && LIVE.has(s.status))) return;
+      const page = (doc && doc.page) || pageWas.get(p.uri);
+      if (page) out.push({ uri: p.uri, page, part: i + 1 });
+    });
+  }
+  return out;
+}

@@ -69,6 +69,11 @@ export function sharesForDoc(db, docId) {
   return db.prepare('SELECT * FROM bluesky_shares WHERE doc_id = ? ORDER BY created, rowid').all(docId).map(fromRow);
 }
 
+/** Every share, oldest first. @returns {Share[]} */
+export function allShares(db) {
+  return db.prepare('SELECT * FROM bluesky_shares ORDER BY created, rowid').all().map(fromRow);
+}
+
 /** Shares not sent yet: reserved or failed. @returns {Share[]} */
 export function pendingShares(db) {
   return db.prepare("SELECT * FROM bluesky_shares WHERE status IN ('reserved', 'failed') ORDER BY created, rowid").all().map(fromRow);

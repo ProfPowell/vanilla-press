@@ -18,7 +18,14 @@ import { outputPaths, postUrlPath } from '../sync/paths.js';
 import {
   GitNotConnectedError, GitConflictError, GitStashConflictError, readHead as gitReadHead,
 } from '../git/git.js';
-import { BACKUP_PATHS, THEME_PATHS, FEED_SNAPSHOT_PATHS, postPages } from './site-git.js';
+import { BACKUP_PATHS, THEME_PATHS, FEED_SNAPSHOT_PATHS, SYNDICATION_PATHS, postPages } from './site-git.js';
+import { sharesForDoc } from '../bluesky/shares.js';
+import { archivedBlueskyDid, hasArchivedBluesky, MARK_FIRST, SAVE_ID_FIRST } from '../bluesky/account.js';
+import {
+  BlueskySendError, SHARE_KINDS, ONLY_PUBLIC, activeShare, shortPostStep, longPostStep, unpublishStep, recordSyndication,
+} from './publish-bluesky.js';
+
+export { BlueskySendError };
 import {
   refreshThemeSetting, snapshotFile, restoreFile, themeSettingFile, commitWithTheme, themeConflictResolver,
 } from './site-theme.js';
@@ -66,12 +73,13 @@ export async function buildCheck(ws, deps) {
 /**
  * The response for an error a publish action throws: a refused publish (its own
  * status and body), a failed build (422), a git conflict (409), another git
- * failure (502); null for anything unexpected.
+ * failure (502), a Bluesky send that failed (409 `{ error: 'bluesky', message, shareId }`); null for anything unexpected.
  * @param {unknown} err
  * @returns {{ status: number, body: Object }|null}
  */
 export function publishErrorResponse(err) {
   if (err instanceof PublishRejectedError) return { status: err.status, body: err.body };
+  if (err instanceof BlueskySendError) return { status: 409, body: { error: 'bluesky', message: err.message, shareId: err.shareId } };
   if (err instanceof BuildError) return { status: 422, body: { error: 'Build failed', log: err.log } };
   if (err instanceof GitConflictError || err instanceof GitStashConflictError) {
     return { status: 409, body: { error: err.message, files: err.files } };
@@ -181,6 +189,17 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  *   },
  * }} options - publish/update refuse (422) a post with no title;
  *   update: refuse (422) unless the post is already published;
+ *   share: Bluesky, publish/update only: `{ kind: 'none'|'short'|'card'|'thread', text?, later? }`. Any kind
+ *   but none refuses (400) a friends or private post. short (notes only): sent after the build check and
+ *   before the commit; a failure reverts the status change and throws BlueskySendError (nothing committed);
+ *   later: true publishes and keeps the share for Not sent yet. card/thread: a share is reserved (unless
+ *   the post has one), its uris committed, and it is handed to `deps.bluesky.runner` with the live-check
+ *   url and expectedText. An Update of a sent short post edits it (edits on, once, within 5 minutes,
+ *   same number of parts), else the result has `blueskyNotEdited: true`;
+ *   deleteBluesky (unpublish, default true): delete the post's sent Bluesky posts (status deleted);
+ *   shares that sent nothing are dropped either way; the result has `blueskyNotDeleted: true` when a delete failed;
+ *   deps.bluesky: { openClient, readMedia, editsEnabled: () => boolean, runner? }; without it nothing goes to Bluesky.
+ *   data/syndication.json is rebuilt from the shares and committed (SYNDICATION_PATHS);
  *   confirmAccessWarnings: publish/update of a post that uses media more restricted than the post
  *   refuse (409, body `accessWarnings`: [{ filename, access }]), before saving or building, until true;
  *   deps.components: the components on for the site; publish/update refuse (422), before
@@ -198,13 +217,36 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  *   expectedText: the page this build made (publish/update), for the live check
  * @throws {BuildError|PublishRejectedError|Error} git errors propagate (GitConflictError, ...)
  */
-export async function setPublished({ ws, db, docId, publish, update = false, confirmAccessWarnings = false, deps }) {
+export async function setPublished({
+  ws, db, docId, publish, update = false, confirmAccessWarnings = false, share: shareRequest = null, deleteBluesky = true, deps,
+}) {
   const collectionsConfig = deps.collectionsConfig || {};
   const previous = getDocument(db, docId);
   if (!previous) throw new PublishRejectedError(404, { error: 'Document not found' });
   const wasPublished = previous.meta.status === 'published';
   if (update && !wasPublished) throw new PublishRejectedError(422, { error: 'This post is not published: use Publish' });
   const kind = !publish ? 'unpublish' : wasPublished ? 'update' : 'publish';
+  // Bluesky (publish/update only): a public post, from the account the site archives.
+  const shareKind = publish ? (shareRequest && shareRequest.kind) || 'none' : 'none';
+  const later = Boolean(shareRequest && shareRequest.later);
+  const bsky = deps.bluesky || null;
+  let did = null;
+  let shareSiteUrl = null;
+  if (!SHARE_KINDS.has(shareKind)) throw new PublishRejectedError(400, { error: 'Choose none, short, card or thread for Bluesky.' });
+  if (shareKind !== 'none') {
+    if (documentAccess(ws.siteDir, previous.meta) !== 'public') throw new PublishRejectedError(400, { error: ONLY_PUBLIC });
+    if (shareKind === 'short' && previous.meta.collection !== 'notes') {
+      throw new PublishRejectedError(400, { error: 'Only a short post goes to Bluesky as a post. Share a link card or a thread instead.' });
+    }
+    if (!bsky) throw new PublishRejectedError(400, { error: 'Bluesky is not set up here.' });
+    did = archivedBlueskyDid(ws.siteDir);
+    if (!did) throw new PublishRejectedError(400, { error: hasArchivedBluesky(ws.siteDir) ? SAVE_ID_FIRST : MARK_FIRST });
+    if (shareKind !== 'short') {
+      shareSiteUrl = await (deps.readSiteUrl || readSiteUrl)(ws.siteDir);
+      if (!shareSiteUrl) throw new PublishRejectedError(422, { error: 'Add siteUrl to config/data.js, so the post on Bluesky can link to the page.' });
+    }
+  }
+
   // A short post (notes collection) has no title.
   if (publish && previous.meta.collection !== 'notes' && !String(previous.meta.title ?? '').trim()) {
     throw new PublishRejectedError(422, { error: 'Give the post a title before publishing.' });
@@ -312,6 +354,37 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
   // The page this build made, read now: Preview's dev server may rebuild dist later.
   const expectedText = publish ? builtPage(ws.siteDir, saved, collectionsConfig) : null;
 
+  // 2b. Bluesky, before the commit: a short post is sent now (a failure commits nothing);
+  // a link card or thread is reserved, so its uris go into the commit.
+  const shares = bsky ? sharesForDoc(db, docId) : [];
+  let shared = null;
+  let armShare = false;
+  let blueskyNotEdited = false;
+  let blueskyNotDeleted = false;
+  try {
+    if (shareKind === 'short') {
+      const step = await shortPostStep({ db, doc: saved, shares, did, later, bsky });
+      shared = step.share;
+      blueskyNotEdited = Boolean(step.notEdited);
+    } else if (shareKind === 'card' || shareKind === 'thread') {
+      const step = await longPostStep({
+        db, doc: saved, shares, did, kind: shareKind, text: shareRequest.text, later, bsky,
+        pageUrl: publicUrl(shareSiteUrl, saved, collectionsConfig),
+      });
+      shared = step.share;
+      armShare = step.arm;
+    } else if (kind === 'update' && activeShare(shares, ['short'])?.status === 'sent') {
+      blueskyNotEdited = true; // not chosen in the Publish panel: Bluesky is left as it is
+    } else if (kind === 'unpublish' && shares.length) {
+      blueskyNotDeleted = (await unpublishStep({ db, shares, deleteBluesky, bsky })).notDeleted;
+    }
+  } catch (err) {
+    revertStatus();
+    if (carriesTheme) restoreFile(settingFile, settingBefore);
+    throw err;
+  }
+  if (bsky) recordSyndication(ws, db, collectionsConfig);
+
   // 3. Commit the backup paths (pending saves included) and this post's pages: its
   // current page, plus any old one (renamed or unpublished) still in HEAD.
   const status = await deps.gitStatus(ws.siteDir);
@@ -331,7 +404,7 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
     // Publish/Update carry the theme setting and custom themes (R3); Unpublish does not.
     // All three carry the feed snapshots: the build ran, so they are current.
     const themePaths = publish ? [...THEME_PATHS] : [];
-    const commit = () => deps.commitPaths(ws.siteDir, [...BACKUP_PATHS, ...themePaths, ...FEED_SNAPSHOT_PATHS, ...pages], `${label}: ${saved.meta.title || saved.meta.slug}`);
+    const commit = () => deps.commitPaths(ws.siteDir, [...BACKUP_PATHS, ...themePaths, ...FEED_SNAPSHOT_PATHS, ...SYNDICATION_PATHS, ...pages], `${label}: ${saved.meta.title || saved.meta.slug}`);
     sha = publish ? await commitWithTheme(ws, deps.readHead || gitReadHead, commit) : await commit();
   }
 
@@ -343,7 +416,15 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
   // Item cards that will show nothing (item gone, a draft, or above the post's level): the post still goes out.
   const cards = publish ? itemCardWarnings(db, saved, access, ws.siteDir) : [];
   const cardWarnings = cards.length ? { cardWarnings: cards } : {};
-  const done = (pushStatus, rebased = false) => ({ status: pushStatus, url, sha, rebased, kind, expectedText, ...restricted, ...cardWarnings });
+  const bluesky = {
+    ...(shared ? { share: { id: shared.id, kind: shared.kind, status: shared.status } } : {}),
+    ...(blueskyNotEdited ? { blueskyNotEdited: true } : {}),
+    ...(blueskyNotDeleted ? { blueskyNotDeleted: true } : {}),
+  };
+  const done = (pushStatus, rebased = false) => ({ status: pushStatus, url, sha, rebased, kind, expectedText, ...restricted, ...cardWarnings, ...bluesky });
+  // The link card or thread waits for the page this build made to be live (a failed
+  // push only means it is not live in time: the share is kept and offered).
+  if (armShare && bsky.runner && url && expectedText != null) bsky.runner.arm(shared.id, { url, expectedText });
 
   // 4. Push (pushes every local commit, including earlier unpushed ones).
   if (!status.isRepo || !status.hasRemote || !status.hasUpstream) return done('saved');

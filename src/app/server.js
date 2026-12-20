@@ -28,6 +28,10 @@ import { mountProgramRoutes } from './program-routes.js';
 import { mountSocialRoutes } from './social-routes.js';
 import { mountCatalogRoutes } from './catalog-routes.js';
 import { mountServiceRoutes } from './service-routes.js';
+import { mountShareRoutes, mediaReader } from './share-routes.js';
+import { createShareRunner } from '../bluesky/runner.js';
+import { disarmAll } from '../bluesky/shares.js';
+import { openBlueskyClient, blueskyEditsEnabled } from '../bluesky/account.js';
 import { createImageSearch } from '../services/image-search.js';
 import { createLookup } from '../lookup/index.js';
 import { clearTmp } from '../programs/import.js';
@@ -88,7 +92,7 @@ const STATIC_MOUNTS = [
 const CATALOG_LOOKUP_PATH = /^\/catalogs\/[^/]+\/lookup$/;
 /** Actions with their own queue (they take the write lock inside the backup queue). */
 const CATALOG_ACTION_PATH = /^\/catalogs\/[^/]+(\/items\/[^/]+)?\/(publish|unpublish|publish-drafts)$/;
-const ACTION_PATH = /\/documents\/[^/]+\/(publish|update|unpublish)$/;
+const ACTION_PATH = /\/documents\/[^/]+\/(publish|update|unpublish|shares\/preview)$/;
 
 /**
  * A write that changes a site's files (document create, save, reload, delete, sync;
@@ -133,6 +137,11 @@ function createLock() {
  *   marked?: object|((siteDir: string) => Promise<object|null>),
  *   components?: { catalog?: Object[], vpRoot?: string },
  *   lookup?: { find: Function, cover: Function },
+ *   bluesky?: { openClient?: (opts: { env: Object, siteDir: string, fetch: Function }) => Promise<Object>,
+ *     checkLive?: (opts: { url: string, expectedText: string, fetch: Function }) => Promise<boolean>,
+ *     intervalMs?: number, maxMs?: number, setTimer?: Function, clearTimer?: Function, now?: () => number },
+ *     the Bluesky account (default: the saved key, held to the site's archived account) and the
+ *     share runner's live check and clock (tests use a stand-in and a fake clock),
  *   phone?: { host?: string, port?: number, addresses?: (port: number) => string[] },
  * }} [options] - git and siteProcess override the real functions one by one (for tests);
  *   backup injects the draft-backup timers; fetch is used by the live check;
@@ -155,6 +164,7 @@ export async function startApp({
   components: { catalog = CATALOG, vpRoot = ROOT } = {},
   lookup: lookupGiven = null,
   phone: { host: phoneHost = '0.0.0.0', port: phonePortGiven = null, addresses: phoneAddressesOf = phoneAddresses } = {},
+  bluesky: blueskyOptions = {},
 } = {}) {
   // Looked up on each use, so a caller can swap a function after start (tests do).
   const git = new Proxy({}, { get: (_, key) => gitOverrides[key] ?? defaultGit[key] });
@@ -257,7 +267,21 @@ export async function startApp({
         liveMedia: createLiveMedia(ws.siteDir, { headCommit: git.headCommit, headTree: git.headTree, readBlobs: git.readBlobs }),
       });
       const writes = createLock();
-      mountSiteGit(router, prefix, { site, ws, db, backup, writes, roots });
+      // Bluesky: nothing pending is sent by itself after a restart (it shows as Not sent yet).
+      disarmAll(db);
+      const openClient = () => (blueskyOptions.openClient || openBlueskyClient)({ env, siteDir: ws.siteDir, fetch: fetchImpl });
+      const readMedia = mediaReader(ws.mediaDir);
+      const runner = createShareRunner({
+        db, openClient, readMedia,
+        checkLive: (target) => (blueskyOptions.checkLive || checkLive)({ ...target, fetch: fetchImpl }),
+        ...(blueskyOptions.intervalMs ? { intervalMs: blueskyOptions.intervalMs } : {}),
+        ...(blueskyOptions.maxMs ? { maxMs: blueskyOptions.maxMs } : {}),
+        ...(blueskyOptions.setTimer ? { setTimer: blueskyOptions.setTimer, clearTimer: blueskyOptions.clearTimer } : {}),
+        ...(blueskyOptions.now ? { now: blueskyOptions.now } : {}),
+      });
+      const bluesky = { openClient, readMedia, runner, editsEnabled: () => blueskyEditsEnabled(env) };
+      const { liveTarget } = mountSiteGit(router, prefix, { site, ws, db, backup, writes, roots, bluesky });
+      mountShareRoutes(router, prefix, { ws, db, backup, writes, git, bluesky, liveTarget });
       mountLayoutRoutes(router, prefix, {
         ws, writes, backup, deps: git, db, preview: layoutPreview(site), components: () => layoutComponents(roots),
         writesLog: layoutWritesPath(configDir(env), site.id),
@@ -292,7 +316,7 @@ export async function startApp({
           onBuilt: () => vbCache.delete(site.id), // the build may have vendored or moved the site's VB copy
         },
       });
-      const entry = { ws, db, router, backup, writes };
+      const entry = { ws, db, router, backup, writes, runner };
       open.set(site.id, entry);
       return entry;
     } catch (err) {
@@ -324,6 +348,7 @@ export async function startApp({
     const entry = open.get(id);
     if (!entry) return;
     open.delete(id);
+    entry.runner.close();
     if (flush) return entry.backup.close(() => entry.db.close());
     entry.backup.dispose();
     entry.db.close();
@@ -334,17 +359,25 @@ export async function startApp({
    * site's router. POST publish on an already-published post is an Update too;
    * POST update refuses (422) a post that is not published.
    */
-  function mountSiteGit(router, prefix, { site, ws, db, backup, writes, roots }) {
+  function mountSiteGit(router, prefix, { site, ws, db, backup, writes, roots, bluesky }) {
     /** What the live check expects after a publish or update this run: docId -> { url, text }. */
     const expected = new Map();
     const publishRoute = (action) => async (req, res) => {
       const docId = req.params.id;
+      const { share, deleteBluesky } = req.body || {};
+      const badShare = share !== undefined && share !== null && (typeof share !== 'object' || Array.isArray(share) ||
+        (share.text !== undefined && typeof share.text !== 'string'));
+      if (badShare || (deleteBluesky !== undefined && typeof deleteBluesky !== 'boolean')) {
+        return sendJson(res, 400, { error: 'Expected { share?: { kind, text?, later? }, deleteBluesky?: boolean }' });
+      }
       try {
         // Document writes wait (Ruling O): nothing changes between the build check and the commit.
         const result = await backup.exclusive(() => writes(() => setPublished({
           site, ws, db, docId, publish: action !== 'unpublish', update: action === 'update',
           confirmAccessWarnings: req.body?.confirmAccessWarnings === true,
+          share: share || null, deleteBluesky: deleteBluesky !== false,
           deps: {
+            bluesky,
             ensureInstalled: siteProcess.ensureInstalled, runBuild: siteProcess.runBuild,
             commitPaths: git.commitPaths, push: git.push, gitStatus: git.gitStatus,
             changedSinceHead: git.changedSinceHead, readHead: git.readHead, hasHead: git.hasHead,
@@ -359,6 +392,9 @@ export async function startApp({
           status: result.status, url: result.url,
           ...(result.restricted ? { restricted: true, access: result.access } : {}),
           ...(result.cardWarnings ? { cardWarnings: result.cardWarnings } : {}),
+          ...(result.share ? { share: result.share } : {}),
+          ...(result.blueskyNotEdited ? { blueskyNotEdited: true } : {}),
+          ...(result.blueskyNotDeleted ? { blueskyNotDeleted: true } : {}),
           ...(result.themeFromElsewhere ? { theme: 'The theme was changed on another computer: the version on GitHub was kept.' } : {}),
         });
       } catch (err) {
@@ -425,6 +461,16 @@ export async function startApp({
         await checkLive({ url, expectedText, fetch: fetchImpl });
       sendJson(res, 200, { live, url });
     });
+
+    /** What the live check looks for on a published public post's page, or null. */
+    async function liveTarget(doc) {
+      const snapshot = expected.get(doc.id);
+      const collectionsConfig = getCollectionsConfig(db);
+      const url = snapshot?.url || publicUrl(await readSiteUrl(ws.siteDir), doc, collectionsConfig);
+      const expectedText = snapshot ? snapshot.text : builtPage(ws.siteDir, doc, collectionsConfig);
+      return url && expectedText != null ? { url, expectedText } : null;
+    }
+    return { liveTarget };
   }
 
   const app = createRouter();

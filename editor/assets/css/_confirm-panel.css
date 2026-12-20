@@ -92,3 +92,11 @@ confirm-panel .confirm-items {
 confirm-panel .confirm-items[hidden] {
   display: none;
 }
+
+/* The Bluesky choice and the delete box inside a confirmation */
+confirm-panel .bsky-share { margin: 0 0 var(--size-m); padding: var(--size-s); border: 1px solid var(--color-border); border-radius: var(--radius-m); }
+confirm-panel .bsky-share label { display: block; margin-block: var(--size-xs); }
+confirm-panel .bsky-share textarea { width: 100%; box-sizing: border-box; font: inherit; }
+confirm-panel .bsky-share p { margin: var(--size-xs) 0 0; font-size: var(--font-size-s); }
+confirm-panel .bsky-share-card { display: grid; gap: 0.125rem; padding: var(--size-s); border: 1px solid var(--color-border); border-radius: var(--radius-m); }
+confirm-panel .bsky-delete { display: block; margin-block: var(--size-s); }

@@ -16,7 +16,7 @@ import { postUrlPath } from '../sync/paths.js';
 import { mediaFileOf } from '../media/usage.js';
 import { ACCEPTED } from '../media/types.js';
 import { GitNotConnectedError } from '../git/git.js';
-import { getShare, pendingShares, updateShare } from '../bluesky/shares.js';
+import { getShare, pendingShares, sharesForDoc, updateShare } from '../bluesky/shares.js';
 import { sendShare } from '../bluesky/sender.js';
 import { shortPostPlan, linkCardPlan, articleThreadPlan } from '../bluesky/compose.js';
 import { graphemeCount, findFacets } from '../bluesky/text.js';
@@ -67,6 +67,12 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     const shares = pendingShares(db).filter((s) => !s.armed)
       .map((s) => ({ ...summary(s), title: titleOf(getDocument(db, s.docId)) }));
     sendJson(res, 200, { shares });
+  });
+
+  // A document's shares (no post text): lets the editor tell whether it was shared or has sent posts.
+  router.add('GET', `${prefix}/documents/:id/shares`, (req, res) => {
+    if (!getDocument(db, req.params.id)) return sendJson(res, 404, { error: 'Document not found' });
+    sendJson(res, 200, { shares: sharesForDoc(db, req.params.id).map(summary) });
   });
 
   /** The share and its published, public document, or an answer saying why not. */

@@ -4,6 +4,7 @@ import { filterPosts, filterCounts, rowModel, emptyText, noteRowModel, listNotes
 import { packageRows, toggleOutcome } from './components-view.js';
 import { SECTIONS, LATER, sectionFromSearch, sectionHref } from './site-nav.js';
 import { syncText, backupText } from './sites-view.js';
+import { initNotSentYet } from './not-sent-yet.js';
 import { loadComponent, createComponentElement, setComponentValue } from '/editor/assets/js/component-loader.js';
 
 const $ = (id) => document.getElementById(id);
@@ -392,5 +393,6 @@ if (!siteId) {
 } else if (await loadSite()) {
   showSection(sectionFromSearch(location.search));
   loadPosts();
+  initNotSentYet({ siteId, root: $('not-sent') }).refresh();
   loadBackupStatus();
 }

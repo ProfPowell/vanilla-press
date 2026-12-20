@@ -40,6 +40,28 @@ describe('editor api client', () => {
     assert.deepEqual(calls, [{ url: '/api/documents/x/update', method: 'POST' }]);
   });
 
+  it('Publish, Update and Unpublish carry the Bluesky choices, and nothing when there are none', async () => {
+    const bodies = [];
+    globalThis.fetch = async (url, opts) => { bodies.push(opts.body === undefined ? undefined : JSON.parse(opts.body)); return new Response('{}', { status: 200 }); };
+    await api.publishDocument('x');
+    await api.publishDocument('x', { share: { kind: 'short', later: true } });
+    await api.updatePost('x', { share: { kind: 'short' }, confirmAccessWarnings: true });
+    await api.unpublishDocument('x', { deleteBluesky: false });
+    await api.unpublishDocument('x');
+    assert.deepEqual(bodies, [
+      undefined,
+      { share: { kind: 'short', later: true } },
+      { confirmAccessWarnings: true, share: { kind: 'short' } },
+      { deleteBluesky: false },
+      undefined,
+    ]);
+  });
+
+  it('getDocumentShares: GET /documents/<id>/shares', async () => {
+    await api.getDocumentShares('x');
+    assert.deepEqual(calls, [{ url: '/api/documents/x/shares', method: 'GET' }]);
+  });
+
   it('socialLinks: GET /social/links with the query', async () => {
     await api.socialLinks({ services: 'github', variant: 'icon' });
     assert.deepEqual(calls, [{ url: '/api/social/links?services=github&variant=icon', method: 'GET' }]);

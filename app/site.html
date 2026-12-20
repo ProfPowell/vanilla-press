@@ -61,6 +61,11 @@
           </div>
         </div>
         <p id="preview-error" class="error" role="alert" hidden></p>
+        <section id="not-sent" class="panel not-sent" aria-labelledby="not-sent-title" hidden>
+          <h2 id="not-sent-title">Not sent yet</h2>
+          <p class="hint">These are on your site but not on Bluesky.</p>
+          <ul data-not-sent-list class="post-list"></ul>
+        </section>
         <div class="posts-bar">
           <div id="post-filters" role="group" aria-label="Filter posts" class="filter-group">
             <button type="button" data-filter="all" aria-pressed="true">All <span class="count"></span></button>

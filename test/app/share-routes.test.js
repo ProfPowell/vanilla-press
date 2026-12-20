@@ -92,6 +92,19 @@ function withDb(fn) {
 }
 
 describe('share routes', () => {
+  test('GET /documents/:id/shares lists the document\'s shares without any post text', async () => {
+    const env = await makeSite();
+    await start(env);
+    await signIn();
+    assert.deepEqual((await api(site(`/documents/${NOTE}/shares`))).data, { shares: [] });
+    await api(site(`/documents/${NOTE}/publish`), { method: 'POST', body: { share: { kind: 'short' } } });
+    const got = await api(site(`/documents/${NOTE}/shares`));
+    assert.equal(got.status, 200);
+    assert.deepEqual(got.data.shares.map((s) => [s.docId, s.kind, s.status]), [[NOTE, 'short', 'sent']]);
+    assert.equal(got.data.shares[0].posts, undefined);
+    assert.equal((await api(site('/documents/doc_nope/shares'))).status, 404);
+  });
+
   test('a failed send answers 409 with the share; Send sends it later and records it', async () => {
     const env = await makeSite();
     await start(env);

@@ -40,6 +40,9 @@ import { saveDocument, loadDocument, deleteDoc, exportDocument, getEditorDoc } f
 import { toBlockAst, toRegionsAst } from './ast.js';
 import { altWarnings, altWarningText, accessWarningText, cardWarningText } from './alt-check.js';
 import { isShortPost, publishLabel, blueskyReady, getShareable } from './short-post.js';
+import {
+  offerShare, createShareChoice, deleteChoice, failureAsk, publishShare, updateShare, hasSent, NOT_EDITED_LINE,
+} from './bluesky-share.js';
 import { paneTheme, applyPaneTheme, siteThemes } from './pane-theme.js';
 
 const SETTINGS_KEY = 'vp.settingsHidden';
@@ -392,7 +395,7 @@ export function onMetaUpdate(meta) {
     if (SITE) loadHeld(getCurrentDocId());
   }
   els.primary.textContent = primaryLabel(meta);
-  if (isShortPost(meta) && blueskyKnown === null) loadBlueskyReady();
+  if (SITE && blueskyKnown === null) loadBlueskyReady();
   refreshMenu(meta);
   showPaneTheme(meta);
 }
@@ -409,11 +412,46 @@ function primaryLabel(meta) {
 // The preview answered who can see the post: relabel
 document.addEventListener('vp-shareable', () => { if (els) els.primary.textContent = primaryLabel(getCurrentMeta()); });
 
+/** The one Services request for "is Bluesky ready?" (null until asked). */
+let blueskyLoad = null;
+
 /** Ask Services once whether Bluesky is ready, then relabel the button. */
-async function loadBlueskyReady() {
+function loadBlueskyReady() {
   blueskyKnown = false;
-  try { blueskyKnown = blueskyReady(await api.getServices()); } catch { /* not ready: plain Publish */ }
-  if (els) els.primary.textContent = primaryLabel(getCurrentMeta());
+  blueskyLoad = (async () => {
+    try { blueskyKnown = blueskyReady(await api.getServices()); } catch { /* not ready: plain Publish */ }
+    if (els) els.primary.textContent = primaryLabel(getCurrentMeta());
+  })();
+  return blueskyLoad;
+}
+
+/** The post's Bluesky shares ([] when they cannot be read). */
+async function sharesOf(docId) {
+  try { return (await api.getDocumentShares(docId)).shares || []; } catch { return []; }
+}
+
+/**
+ * What to send as `share` for this action; `go: false` when the owner backed out of the panel.
+ * A long post's first Publish asks (Nothing / Link card / Thread); a short post goes by its button;
+ * Update of a sent short post sends `short` again (the 5-minute edit).
+ */
+async function chooseShare(action, docId) {
+  const meta = getCurrentMeta();
+  if (action === 'update') return { go: true, share: isShortPost(meta) ? updateShare({ meta, shares: await sharesOf(docId) }) : null };
+  if (action !== 'publish' || !SITE) return { go: true, share: null };
+  if (isShortPost(meta)) return { go: true, share: publishShare({ short: true, label: els.primary.textContent }) };
+  if (blueskyLoad) await blueskyLoad;
+  if (!(await offerShare({ api, docId, meta, ready: blueskyKnown === true, access: meta.access }))) return { go: true, share: null };
+  const choice = createShareChoice({ api, docId, access: meta.access });
+  const go = await els.confirm.ask({
+    heading: `Publish "${meta.title || 'Untitled'}"?`,
+    body: 'It goes on your site. You can also share it to Bluesky.',
+    confirm: 'Publish',
+    tone: 'primary',
+    extra: choice.el,
+  });
+  const picked = choice.state();
+  return { go, share: picked.kind === 'none' ? null : picked };
 }
 
 /** Ask the server whether the opened post has saved edits that are not live yet (survives a reload). */
@@ -436,8 +474,9 @@ function editsApplied() {
 /**
  * Publish, Update or Unpublish the open post.
  * @param {'publish'|'update'|'unpublish'} action
+ * @param {{ deleteBluesky?: boolean }} [options] - Unpublish: whether to delete the sent Bluesky posts
  */
-async function runAction(action) {
+async function runAction(action, { deleteBluesky } = {}) {
   if (busy) return;
   busy = true;
   els.primary.disabled = true;
@@ -452,12 +491,27 @@ async function runAction(action) {
     }
     const docId = getCurrentDocId();
     const savesAtAction = saveCount;
+    const chosen = await chooseShare(action, docId);
+    if (!chosen.go) return show(els.actionState, 'Not published');
     show(els.actionState, actionPendingText(action));
     let result;
     try {
       const call = { publish: api.publishDocument, update: api.updatePost, unpublish: api.unpublishDocument }[action];
+      const opts = { share: chosen.share, deleteBluesky };
+      /** Call once; when Bluesky did not take a short post, ask whether to publish anyway (and send it later). */
+      const attempt = async (extra) => {
+        try {
+          return await call.call(api, docId, { ...opts, ...extra });
+        } catch (err) {
+          const sending = (extra.share || opts.share);
+          if (err?.status !== 409 || err.data?.error !== 'bluesky' || sending?.kind !== 'short' || sending.later) throw err;
+          if (!(await els.confirm.ask(failureAsk(String(err.data.message || 'it could not be sent').replace(/\.+$/, ''))))) return null;
+          return attempt({ ...extra, share: { kind: 'short', later: true } });
+        }
+      };
       try {
-        result = await call.call(api, docId);
+        result = await attempt({});
+        if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
       } catch (err) {
         // Media more restricted than the post: nothing was done; go on only if the owner confirms.
         const warnings = err?.status === 409 ? err.data?.accessWarnings : null;
@@ -465,7 +519,8 @@ async function runAction(action) {
         if (!(await els.confirm.ask(accessWarningText(warnings, action)))) {
           return show(els.actionState, `Not ${action === 'update' ? 'updated' : 'published'}`);
         }
-        result = await call.call(api, docId, { confirmAccessWarnings: true });
+        result = await attempt({ confirmAccessWarnings: true });
+        if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
       }
     } catch (err) {
       return await showPublishError(err, action, docId, savesAtAction);
@@ -485,7 +540,9 @@ async function runAction(action) {
     if (action === 'unpublish') return show(els.actionState, 'Unpublished', 'done');
     // A friends or private post is not on the public URL: there is nothing to poll.
     if (result.restricted) return show(els.actionState, restrictedDoneText(action, result.access), 'done');
+    const note = result.blueskyNotEdited ? NOT_EDITED_LINE : '';
     if (!result.url) {
+      if (note) return show(els.actionState, note, 'done');
       const done = action === 'update' ? 'Updated' : 'Published';
       return show(els.actionState, `${done} and pushed (set siteUrl to check when it is live)`, 'done');
     }
@@ -493,7 +550,7 @@ async function runAction(action) {
       // An edit saved while this ran is not in it: Live would be wrong for what you see.
       return show(els.actionState, `${action === 'update' ? 'Updated' : 'Published'}; your newest edits are not live yet: click Update`);
     }
-    watchLive(docId, result.url, action);
+    watchLive(docId, result.url, action, note);
   } finally {
     busy = false;
     els.primary.disabled = false;
@@ -532,7 +589,7 @@ async function showPublishError(err, action, docId, savesAtAction) {
  * ends at once, not checked live). Opening another post, or saving an edit to
  * this one, cancels it.
  */
-function watchLive(docId, url, action) {
+function watchLive(docId, url, action, note = '') {
   const pendingText = actionPendingText(action);
   const token = live.start(docId);
   const el = els.actionState;
@@ -551,7 +608,7 @@ function watchLive(docId, url, action) {
       }
       if (res.live) {
         el.title = '';
-        return showLink(el, 'Live', res.url || url);
+        return showLink(el, note ? `${note} Live` : 'Live', res.url || url);
       }
       if (!res.url && !url) {
         el.title = '';
@@ -635,11 +692,16 @@ async function onMore(id) {
       if (url) window.open(url, '_blank', 'noopener');
       return;
     }
-    case 'unpublish':
+    case 'unpublish': {
       // The confirmation names the live URL, which needs the site's address
       await siteInfoLoaded;
-      if (await els.confirm.ask(confirmText('unpublish', { title: meta.title || 'Untitled', liveUrl: liveUrl(meta) }))) runAction('unpublish');
+      const text = confirmText('unpublish', { title: meta.title || 'Untitled', liveUrl: liveUrl(meta) });
+      // A post with sent Bluesky posts offers to delete them too (ticked)
+      const sent = hasSent(await sharesOf(getCurrentDocId()));
+      const box = sent ? deleteChoice() : null;
+      if (await els.confirm.ask(box ? { ...text, extra: box.el } : text)) runAction('unpublish', sent ? { deleteBluesky: box.checked() } : {});
       return;
+    }
     case 'delete':
       if (await els.confirm.ask(confirmText('delete', { title: meta.title || 'Untitled', liveUrl: null }))) deleteCurrent();
       return;

@@ -17,6 +17,16 @@ const APP_BASE = '/api';
 
 let workspacePromise = null;
 
+/** The JSON body of publish, update and unpublish: only what the caller set. */
+function publishBody({ confirmAccessWarnings, share, deleteBluesky } = {}) {
+  const body = {
+    ...(confirmAccessWarnings ? { confirmAccessWarnings: true } : {}),
+    ...(share ? { share } : {}),
+    ...(typeof deleteBluesky === 'boolean' ? { deleteBluesky } : {}),
+  };
+  return Object.keys(body).length ? { body } : {};
+}
+
 /**
  * The editor's open document for uploads and web-image copies: () => { id, access,
  * section } (set by the editor; null elsewhere, e.g. the media library: public).
@@ -276,19 +286,27 @@ export const api = {
     return request(`/components/${encodeURIComponent(pkg)}`, { method: 'PUT', body: { enabled } });
   },
 
-  /** Publish: build, commit and push. { status: 'pushed'|'saved', url }; errors carry `data` (log, files). */
+  /**
+   * Publish: build, commit and push. { status: 'pushed'|'saved', url }; errors carry `data` (log, files).
+   * `options.share` is `{ kind: 'short'|'card'|'thread', text?, later? }` for Bluesky.
+   */
   publishDocument(id, options = {}) {
-    return request(`/documents/${encodeURIComponent(id)}/publish`, { method: 'POST', ...(options.confirmAccessWarnings ? { body: { confirmAccessWarnings: true } } : {}) });
+    return request(`/documents/${encodeURIComponent(id)}/publish`, { method: 'POST', ...publishBody(options) });
   },
 
   /** Update a published post: its saved edits go live. Same shape as publishDocument. (Not updateDocument: that is the save.) */
   updatePost(id, options = {}) {
-    return request(`/documents/${encodeURIComponent(id)}/update`, { method: 'POST', ...(options.confirmAccessWarnings ? { body: { confirmAccessWarnings: true } } : {}) });
+    return request(`/documents/${encodeURIComponent(id)}/update`, { method: 'POST', ...publishBody(options) });
   },
 
-  /** Unpublish: same shape as publishDocument. */
-  unpublishDocument(id) {
-    return request(`/documents/${encodeURIComponent(id)}/unpublish`, { method: 'POST' });
+  /** Unpublish: same shape as publishDocument. `options.deleteBluesky: false` keeps the sent Bluesky posts. */
+  unpublishDocument(id, options = {}) {
+    return request(`/documents/${encodeURIComponent(id)}/unpublish`, { method: 'POST', ...publishBody(options) });
+  },
+
+  /** A post's Bluesky shares: { shares: [{ id, docId, kind, status, error }] }. */
+  getDocumentShares(id) {
+    return request(`/documents/${encodeURIComponent(id)}/shares`);
   },
 
   /** Whether a published post has saved edits that are not live yet: { notLive }. */

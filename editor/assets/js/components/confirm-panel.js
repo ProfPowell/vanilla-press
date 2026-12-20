@@ -4,7 +4,8 @@
  * `ask({ heading, body, confirm, items?, tone? })` shows a `role="alertdialog"`
  * and resolves true on the confirm button, false on Cancel or Escape. `items`
  * are listed under the body (part of the description); `tone: 'primary'`
- * makes the confirm button a primary one instead of the default danger. Focus starts on
+ * makes the confirm button a primary one instead of the default danger. `cancel` renames the Cancel button;
+ * `extra` is a node (a choice, a checkbox) shown under the body, read by the caller after the answer. Focus starts on
  * Cancel and returns to where it was. Tab stays inside the panel.
  *
  * @module editor/components/confirm-panel
@@ -63,10 +64,10 @@ export class ConfirmPanel extends HTMLElement {
   }
 
   /**
-   * @param {{ heading: string, body: string, confirm: string, items?: string[], tone?: 'danger'|'primary' }} text
+   * @param {{ heading: string, body: string, confirm: string, cancel?: string, items?: string[], extra?: Node|null, tone?: 'danger'|'primary' }} text
    * @returns {Promise<boolean>}
    */
-  ask({ heading, body, confirm, items = [], tone = 'danger' }) {
+  ask({ heading, body, confirm, cancel = 'Cancel', items = [], extra = null, tone = 'danger' }) {
     if (this.resolve) this.finish(false);
     this.returnTo = document.activeElement;
     this.headingEl.textContent = heading;
@@ -77,6 +78,10 @@ export class ConfirmPanel extends HTMLElement {
       return li;
     }));
     this.listEl.hidden = !items.length;
+    this.extraEl?.remove();
+    this.extraEl = extra;
+    if (extra) this.descEl.append(extra);
+    this.cancelBtn.textContent = cancel;
     this.confirmBtn.textContent = confirm;
     this.confirmBtn.className = tone === 'primary' ? 'primary' : 'danger';
     this.hidden = false;

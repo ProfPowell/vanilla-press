@@ -109,6 +109,8 @@ const METHODS = ['createRecord', 'getRecord', 'putRecord', 'deleteRecord', 'uplo
 export function blueskyAccount({ env = process.env, siteDir, fetch = globalThis.fetch, open = openBlueskyClient }) {
   /** @type {{ key: string, promise: Promise<any> }|null} */
   let current = null;
+  /** wrapped client -> the client it wraps */
+  const raw = new WeakMap();
 
   const keyNow = () => {
     const creds = blueskyCredentials(env);
@@ -128,6 +130,7 @@ export function blueskyAccount({ env = process.env, siteDir, fetch = globalThis.
 
   function wrap(client, entry) {
     const wrapped = { ...client };
+    raw.set(wrapped, client);
     for (const name of METHODS) {
       if (typeof client[name] !== 'function') continue;
       wrapped[name] = async (...args) => {
@@ -136,7 +139,8 @@ export function blueskyAccount({ env = process.env, siteDir, fetch = globalThis.
         } catch (err) {
           if (!(err instanceof BlueskyError) || err.code !== 'AuthFailed') throw err;
           if (current === entry) current = null;
-          const fresh = await openClient();
+          // Once, on the new sign-in's own client: a second refusal goes to the caller.
+          const fresh = raw.get(await openClient());
           return fresh[name](...args);
         }
       };

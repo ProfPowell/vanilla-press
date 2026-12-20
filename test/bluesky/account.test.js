@@ -138,4 +138,13 @@ describe('bluesky account', () => {
     await assert.rejects(flaky.openClient(), { message: 'down' });
     assert.equal((await flaky.openClient()).did, DID);
   });
+  it('a call refused again after a fresh sign-in is refused, with one sign-in more', async () => {
+    social([{ service: 'bluesky', handle: 'me.test', did: DID, archive: true }]);
+    updateService('bluesky', { key: 'me.test\npw-1234' }, env);
+    for (let i = 0; i < 5; i += 1) standin.failNext('deleteRecord', { status: 401, error: 'AuthenticationRequired' });
+    const account = blueskyAccount({ env, siteDir, fetch: standin.fetch });
+    const client = await account.openClient();
+    await assert.rejects(client.deleteRecord({ collection: 'app.bsky.feed.post', rkey: 'k1' }), (e) => e instanceof BlueskyError && e.code === 'AuthFailed');
+    assert.equal(standin.calls.filter((c) => c.path.includes('createSession')).length, 2);
+  });
 });

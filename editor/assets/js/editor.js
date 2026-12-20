@@ -25,7 +25,8 @@ import { blockHandlesPlugin } from './block-handles.js';
 import { toBlockAst, toRegionsAst, fromBlockAst } from './ast.js';
 import { regionPlan, storedRegionPlan, regionGuard, applyRegionPlan, REGIONS_META, selectRegionOrBody } from './regions.js';
 import { collectionOutput } from '../../../src/sync/paths.js';
-import { isShortPost, titleAttrs, insertAllowed, createComposer } from './short-post.js';
+import { isShortPost, titleAttrs, insertAllowed, createComposer, setShareable } from './short-post.js';
+import { shortPostGuard } from './short-post-guard.js';
 import { titleOf, titleKeymap, titlePastePlugin, metaLineText } from './title.js';
 import { slugIsHandEdited, isPlaceholderSlug, slugAfterTitleEdit } from './slug.js';
 import { getCurrentMeta, setCurrentMeta, resetCurrentMeta,
@@ -102,6 +103,7 @@ export function setSlugHandEdited(edited) {
  */
 function titleEdited(title) {
   const meta = getCurrentMeta();
+  if (isShortPost(meta)) return; // a short post has no title
   setCurrentMeta({ title, slug: slugAfterTitleEdit(meta, title, { handEdited: slugHandEdited }) });
   if (window.__onMetaUpdate) window.__onMetaUpdate(getCurrentMeta());
   syncShortPost();
@@ -145,12 +147,29 @@ export function refreshMetaLine() {
 
 /** A Post settings field changed the meta: auto-save it like an edit to the text. */
 export function metaEdited() {
+  if (isShortPost(getCurrentMeta())) shortComposer?.schedule(); // the access may have changed
   setSaveStatus('unsaved');
   postDrafts?.edited();
   debouncedSave();
 }
 
 // --- Short posts (notes) ---
+
+/** The warnings, shown right above the Publish button in the header. */
+function showShortWarnings(warnings) {
+  const button = document.querySelector('[data-site-primary]');
+  if (!button) return;
+  let list = document.querySelector('[data-short-warnings]');
+  if (!list) {
+    list = document.createElement('ul');
+    list.className = 'short-header-warnings';
+    list.setAttribute('data-short-warnings', '');
+    list.setAttribute('role', 'status');
+    button.before(list);
+  }
+  list.replaceChildren(...warnings.map((w) => Object.assign(document.createElement('li'), { textContent: w })));
+  list.hidden = warnings.length === 0;
+}
 
 /** The panel under a short post's text: the Bluesky posts it will become. Made with the editor. */
 let shortComposer = null;
@@ -165,7 +184,7 @@ function syncShortPost({ focus = false } = {}) {
   const short = isShortPost(meta);
   shortComposer.el.hidden = !short;
   document.querySelector('.editor-pane')?.toggleAttribute('data-short-post', short);
-  if (!short) return shortComposer.clear();
+  if (!short) { showShortWarnings([]); setShareable(undefined); return shortComposer.clear(); }
   shortComposer.schedule();
   if (focus && editorView.state.doc.childCount > 1) {
     const pos = editorView.state.doc.firstChild.nodeSize + 1;
@@ -263,6 +282,8 @@ export function initEditor() {
       // First: while the palette is open it owns Enter, Escape, arrows and
       // Backspace, which the keymaps below would otherwise consume.
       createSlashPlugin(),
+      // A short post's hidden title never takes the cursor or text; pastes become paragraphs
+      shortPostGuard(() => getCurrentMeta()),
       // Then the `:` / `&` suggestions: while open they own ↑ ↓ Enter Tab Escape
       charSuggestPlugin(),
       // A layout's regions are added, removed and ordered only by a layout change
@@ -376,7 +397,12 @@ export function initEditor() {
 
   shortComposer = createComposer({
     api,
-    getDoc: () => ({ id: getCurrentDocId(), blocks: toBlockAst(editorView.state.doc) }),
+    getDoc: () => ({ id: getCurrentDocId(), blocks: toBlockAst(editorView.state.doc), access: getCurrentMeta().access }),
+    onAnswer: ({ shareable, warnings }) => {
+      showShortWarnings(warnings);
+      setShareable(shareable);
+      document.dispatchEvent(new CustomEvent('vp-shareable'));
+    },
   });
   shortComposer.el.hidden = true;
   editorEl.after(shortComposer.el);
@@ -559,6 +585,9 @@ export async function loadDocument(id) {
     const collections = await collectionsConfig();
 
     setCurrentDocId(doc.id);
+    shortComposer?.clear(); // an answer for the note that was open must not show here
+    showShortWarnings([]);
+    setShareable(undefined);
     clearSaveNotes(); // notes belong to the post they were made in
     if (doc.meta) resetCurrentMeta(doc.meta);
     slugHandEdited = handEditedOnLoad(getCurrentMeta());

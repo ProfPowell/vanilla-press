@@ -122,6 +122,39 @@ describe('short post: the preview', () => {
   });
 });
 
+describe('short post: a long note and a document switch', () => {
+  it('says how many posts it goes out as', async () => {
+    const { composer } = setup({
+      posts: [{ text: 'a 1/2', count: 5, images: [], card: null }, { text: 'b 2/2', count: 5, images: [], card: null }],
+      warnings: [],
+    });
+    composer.schedule();
+    await wait(30);
+    assert.match(composer.el.textContent, /This goes out as 2 posts\./);
+  });
+
+  it('sends the access on screen with the blocks', async () => {
+    const calls = [];
+    const composer = mod.createComposer({
+      api: { previewShares: async (id, body) => { calls.push(body); return { posts: [], warnings: [] }; } },
+      getDoc: () => ({ id: 'd1', blocks: [], access: 'friends' }),
+      delayMs: 5,
+    });
+    composer.schedule();
+    await wait(30);
+    assert.equal(calls[0].access, 'friends');
+  });
+
+  it('clear() drops a slow answer from the note that was open before', async () => {
+    const { composer } = setup(async () => { await wait(40); return { posts: [{ text: 'old note', count: 8, images: [], card: null }], warnings: [] }; });
+    composer.schedule();
+    await wait(15);
+    composer.clear();
+    await wait(60);
+    assert.doesNotMatch(composer.el.textContent, /old note/);
+  });
+});
+
 describe('short post: the button', () => {
   const ready = { groups: [{ id: 'social', services: [{ id: 'bluesky', ready: true }] }] };
   const notReady = { groups: [{ id: 'social', services: [{ id: 'bluesky', ready: false }] }] };
@@ -137,5 +170,24 @@ describe('short post: the button', () => {
     assert.equal(mod.publishLabel({ ...note, access: 'private' }, true), 'Publish');
     assert.equal(mod.publishLabel({ ...note, access: undefined }, true), 'Publish and post to Bluesky');
     assert.equal(mod.publishLabel({ ...note, collection: 'posts' }, true), 'Publish');
+  });
+
+  it('follows the server about who can see the post (a section can raise it)', () => {
+    const note = { collection: 'notes', status: 'draft', access: 'public' };
+    assert.equal(mod.publishLabel(note, true, false), 'Publish');
+    assert.equal(mod.publishLabel({ ...note, access: 'friends' }, true, true), 'Publish and post to Bluesky');
+  });
+
+  it('the preview answer says whether the post is shareable, and warnings are handed on', async () => {
+    const seen = [];
+    const composer = mod.createComposer({
+      api: { previewShares: async () => ({ posts: [{ text: 'a', count: 1, images: [], card: null }], warnings: ['Careful'], shareable: false }) },
+      getDoc: () => ({ id: 'd1', blocks: [], access: 'friends' }),
+      onAnswer: (a) => seen.push(a),
+      delayMs: 5,
+    });
+    composer.schedule();
+    await wait(30);
+    assert.deepEqual(seen, [{ shareable: false, warnings: ['Careful'] }]);
   });
 });

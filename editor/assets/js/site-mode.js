@@ -39,7 +39,7 @@ import { getCurrentMeta, getCurrentDocId } from './meta-state.js';
 import { saveDocument, loadDocument, deleteDoc, exportDocument, getEditorDoc } from './editor.js';
 import { toBlockAst, toRegionsAst } from './ast.js';
 import { altWarnings, altWarningText, accessWarningText, cardWarningText } from './alt-check.js';
-import { isShortPost, publishLabel, blueskyReady } from './short-post.js';
+import { isShortPost, publishLabel, blueskyReady, getShareable } from './short-post.js';
 import { paneTheme, applyPaneTheme, siteThemes } from './pane-theme.js';
 
 const SETTINGS_KEY = 'vp.settingsHidden';
@@ -403,8 +403,11 @@ let blueskyKnown = null;
 /** The primary button's text: Publish and post to Bluesky for a public short post when Bluesky is ready. */
 function primaryLabel(meta) {
   const { text } = primaryAction(meta);
-  return text === 'Publish' ? publishLabel(meta, blueskyKnown === true) : text;
+  return text === 'Publish' ? publishLabel(meta, blueskyKnown === true, getShareable()) : text;
 }
+
+// The preview answered who can see the post: relabel
+document.addEventListener('vp-shareable', () => { if (els) els.primary.textContent = primaryLabel(getCurrentMeta()); });
 
 /** Ask Services once whether Bluesky is ready, then relabel the button. */
 async function loadBlueskyReady() {

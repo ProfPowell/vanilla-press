@@ -44,11 +44,17 @@ export function blueskyReady(services) {
  * when Bluesky is ready and the post is public.
  * @param {{ collection?: string, access?: string }} meta
  * @param {boolean} ready
+ * @param {boolean} [shareable] - the server's answer (it counts the section's level); without it, `meta.access` decides
  */
-export function publishLabel(meta, ready) {
-  const open = !meta?.access || meta.access === 'public';
+export function publishLabel(meta, ready, shareable) {
+  const open = typeof shareable === 'boolean' ? shareable : !meta?.access || meta.access === 'public';
   return isShortPost(meta) && ready && open ? 'Publish and post to Bluesky' : 'Publish';
 }
+
+let shareableNow;
+/** The server's last answer to "can this post be shared?" (undefined: not known). */
+export const setShareable = (v) => { shareableNow = typeof v === 'boolean' ? v : undefined; };
+export const getShareable = () => shareableNow;
 
 /** `287 / 300` */
 export const countText = (n) => `${n} / ${LIMIT}`;
@@ -63,11 +69,12 @@ function el(tag, attrs = {}, text) {
 /**
  * @param {Object} options
  * @param {{ previewShares: (id: string, body: Object) => Promise<{ posts: Object[], warnings?: string[] }> }} options.api
- * @param {() => { id: string, blocks: Object[] }|null} options.getDoc - the open post, with the blocks on screen
+ * @param {() => { id: string, blocks: Object[], access?: string }|null} options.getDoc - the open post, with the blocks on screen
+ * @param {(answer: { shareable: boolean|undefined, warnings: string[] }) => void} [options.onAnswer] - each preview's outcome
  * @param {number} [options.delayMs] - quiet time before a preview is asked for
  * @returns {{ el: HTMLElement, schedule: () => void, refresh: () => Promise<void>, clear: () => void }}
  */
-export function createComposer({ api, getDoc, delayMs = DEBOUNCE_MS }) {
+export function createComposer({ api, getDoc, onAnswer, delayMs = DEBOUNCE_MS }) {
   const root = el('section', { class: 'short-composer', 'aria-label': 'Your post on Bluesky' });
   const heading = el('h2', { class: 'short-composer-title' }, 'Your post on Bluesky');
   const list = el('div', { class: 'short-composer-posts' });
@@ -100,12 +107,14 @@ export function createComposer({ api, getDoc, delayMs = DEBOUNCE_MS }) {
     const mine = ++latest;
     let answer;
     try {
-      answer = await api.previewShares(doc.id, { kind: 'short', blocks: doc.blocks });
+      answer = await api.previewShares(doc.id, { kind: 'short', blocks: doc.blocks, ...(doc.access ? { access: doc.access } : {}) });
     } catch {
       if (mine === latest) show([], ["Can't show the preview right now."]);
       return;
     }
-    if (mine === latest) show(answer.posts || [], answer.warnings || []);
+    if (mine !== latest) return;
+    show(answer.posts || [], answer.warnings || []);
+    onAnswer?.({ shareable: answer.shareable, warnings: answer.warnings || [] });
   }
 
   return {

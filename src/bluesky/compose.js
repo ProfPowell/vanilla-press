@@ -102,7 +102,9 @@ function imagesOf(blocks) {
 }
 
 /**
- * One post from a document's text blocks, with its images on post 1.
+ * A document's text blocks as a post, or a numbered thread when they are too long for one
+ * (split at paragraph breaks, then sentences, then spaces; a `---` line forces a break).
+ * Images go on post 1.
  * @param {{ blocks?: Object[] }} doc
  */
 export function shortPostPlan(doc) {
@@ -114,7 +116,11 @@ export function shortPostPlan(doc) {
     warnings.push('A post can carry 4 images; the rest are left out.');
     images = images.slice(0, MAX_IMAGES);
   }
-  return { posts: [{ text, images, card: null }], warnings };
+  const parts = splitPost(text, { limit: LIMIT });
+  if (!parts.length) parts.push('');
+  const posts = parts.map((t, i) => ({ text: t, images: i === 0 ? images : [], card: null }));
+  if (posts.length > MAX_THREAD) warnings.push(`This thread is ${posts.length} posts long.`);
+  return { posts, warnings };
 }
 
 /**

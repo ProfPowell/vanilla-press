@@ -206,6 +206,24 @@ describe('share routes', () => {
     assert.equal(bad.status, 400);
   });
 
+  test('preview says whether the post can be shared, and rejects blocks it cannot read', async () => {
+    const env = await makeSite();
+    await start(env);
+    const open = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short' } });
+    assert.equal(open.data.shareable, true);
+    // the access chosen on screen counts before it is saved
+    const friends = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short', access: 'friends' } });
+    assert.equal(friends.data.shareable, false);
+    // a section's level counts too
+    write(fx.site, 'config/sections.json', JSON.stringify([{ id: 'inner', label: 'Inner', access: 'private' }]));
+    withDb((db) => { const cur = getDocument(db, NOTE); saveDocument(db, { ...cur, meta: { ...cur.meta, section: 'inner' } }); });
+    const floor = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short' } });
+    assert.equal(floor.data.shareable, false);
+    const bad = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short', blocks: [{ type: 'paragraph', children: 'abc' }] } });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.data.error, "Those blocks can't be previewed.");
+  });
+
   test('preview warns when the card image cannot be sent', async () => {
     const env = await makeSite();
     withDb((db) => { const cur = getDocument(db, POST); saveDocument(db, { ...cur, meta: { ...cur.meta, image: 'https://elsewhere.example/x.jpg' } }); });

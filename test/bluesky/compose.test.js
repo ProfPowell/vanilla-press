@@ -17,6 +17,25 @@ describe('bluesky compose', () => {
     assert.deepEqual(warnings, []);
   });
 
+  it('shortPostPlan: a long note becomes a numbered thread, images on post 1', () => {
+    const sentence = 'This is one sentence of the note. ';
+    const text = sentence.repeat(20).trim(); // about 680 characters
+    const { posts } = shortPostPlan({ blocks: [p(t(text)), fig(1)] });
+    assert.ok(posts.length >= 3);
+    for (const [i, post] of posts.entries()) {
+      assert.ok([...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(post.text)].length <= 300);
+      assert.ok(post.text.endsWith(` ${i + 1}/${posts.length}`));
+      assert.deepEqual(post.images.length, i === 0 ? 1 : 0);
+      assert.equal(post.card, null);
+    }
+  });
+
+  it('shortPostPlan: a --- line forces a break, and one part has no number', () => {
+    const { posts } = shortPostPlan({ blocks: [p(t('One')), p(t('---')), p(t('Two'))] });
+    assert.deepEqual(posts.map((x) => x.text), ['One 1/2', 'Two 2/2']);
+    assert.equal(shortPostPlan({ blocks: [p(t('Just one'))] }).posts[0].text, 'Just one');
+  });
+
   it('shortPostPlan: keeps 4 images and warns', () => {
     const { posts, warnings } = shortPostPlan({ blocks: [p(t('x')), ...[1, 2, 3, 4, 5].map(fig)] });
     assert.equal(posts[0].images.length, 4);

@@ -7,6 +7,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
+import { validAccess } from '../schema/content-schema.js';
 import { sendJson } from '../server/router.js';
 import { getDocument } from '../store/content.js';
 import { getCollectionsConfig } from '../sync/site-files.js';
@@ -140,14 +141,21 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
   router.add('POST', `${prefix}/documents/:id/shares/preview`, async (req, res) => {
     const doc = getDocument(db, req.params.id);
     if (!doc) return sendJson(res, 404, { error: 'Document not found' });
-    const { kind, text = '', blocks } = req.body || {};
-    if (!['short', 'card', 'thread'].includes(kind) || typeof text !== 'string' || (blocks !== undefined && !Array.isArray(blocks))) {
-      return sendJson(res, 400, { error: 'Expected { kind: short, card or thread, text?: string, blocks?: array }' });
+    const { kind, text = '', blocks, access } = req.body || {};
+    if (!['short', 'card', 'thread'].includes(kind) || typeof text !== 'string' || (blocks !== undefined && !Array.isArray(blocks)) || (access !== undefined && !validAccess.includes(access))) {
+      return sendJson(res, 400, { error: 'Expected { kind: short, card or thread, text?: string, blocks?: array, access?: public, friends or private }' });
     }
     const collectionsConfig = getCollectionsConfig(db);
     const pageUrl = publicUrl(await readSiteUrl(ws.siteDir), doc, collectionsConfig) || postUrlPath(doc, collectionsConfig);
-    const plan = kind === 'short' ? shortPostPlan(blocks ? { ...doc, blocks } : doc)
-      : kind === 'card' ? linkCardPlan(doc, { pageUrl, text }) : articleThreadPlan(doc, { pageUrl });
+    let plan;
+    try {
+      plan = kind === 'short' ? shortPostPlan(blocks ? { ...doc, blocks } : doc)
+        : kind === 'card' ? linkCardPlan(doc, { pageUrl, text }) : articleThreadPlan(doc, { pageUrl });
+    } catch {
+      return sendJson(res, 400, { error: "Those blocks can't be previewed." });
+    }
+    // Whether Publish may share it: the access on screen (if sent) raised to the section's level
+    const shareable = documentAccess(ws.siteDir, { ...doc.meta, ...(access ? { access } : {}) }) === 'public';
     const warnings = [...plan.warnings];
     const thumb = plan.posts.find((p) => p.card && p.card.image);
     if (thumb) {
@@ -169,6 +177,7 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
       posts: plan.posts.map((p) => ({ text: p.text, count: graphemeCount(p.text), images: p.images, card: p.card })),
       warnings,
       omitted: plan.omitted || { ...NO_OMISSIONS },
+      shareable,
     });
   });
 }

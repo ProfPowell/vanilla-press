@@ -71,6 +71,7 @@ const deps = (bluesky = {}, extra = {}) => ({
 const posts = () => [...standin.records.values()].filter((r) => r.$type === 'app.bsky.feed.post');
 const committed = (rev, path) => JSON.parse(git(fx.site, 'show', `${rev}:${path}`));
 const changedIn = (rev) => git(fx.site, 'show', '--name-only', '--format=', rev).split('\n');
+const withNote = (text) => { const cur = getDocument(db, NOTE); saveDocument(db, { ...cur, blocks: [para(text)] }); };
 const calls = (op) => standin.calls.filter((c) => c.path.startsWith(`/xrpc/com.atproto.repo.${op}`) && c.status === 200);
 
 describe('Bluesky at Publish', () => {
@@ -89,6 +90,19 @@ describe('Bluesky at Publish', () => {
     assert.ok(changedIn('HEAD').includes('data/syndication.json'));
     assert.deepEqual(committed('HEAD', 'data/syndication.json'), { bluesky: [{ uri: share.posts[0].uri, page: `/notes/${SLUG}/`, part: 1 }] });
     assert.equal(git(fx.remote, 'rev-parse', 'main'), git(fx.site, 'rev-parse', 'HEAD'));
+  });
+
+  test('a long short post is sent as a thread with replies chained', async () => {
+    const ws = await setup();
+    const long = 'This is one sentence of the note. '.repeat(20).trim();
+    withNote(long);
+    await setPublished({ ws, db, docId: NOTE, publish: true, share: { kind: 'short' }, deps: deps() });
+    const sent = posts();
+    assert.ok(sent.length >= 3);
+    assert.equal(sent[0].reply, undefined);
+    assert.equal(sent[1].reply.root.uri, [...standin.records.keys()][0]);
+    assert.ok(sent[2].reply.parent.uri);
+    assert.ok(sent[0].text.endsWith(` 1/${sent.length}`));
   });
 
   test('a failed send publishes nothing until the owner says publish anyway', async () => {

@@ -36,3 +36,14 @@ describe('editor prosemirror css', () => {
     for (const [, selector] of rules) assert.match(selector, /:not\(input,\s*textarea\)::selection/, selector.trim());
   });
 });
+
+describe('short-post composer css', () => {
+  const pm = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'editor', 'assets', 'css', '_prosemirror.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  it('takes the editor column\'s full width (the site-mode pane centres its children, which shrinks them)', () => {
+    const rule = [...pm.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) => m[1].trim() === '.short-composer');
+    assert.ok(rule, 'no .short-composer rule');
+    assert.match(rule[2], /(^|;)\s*inline-size:\s*100%/);
+    assert.match(rule[2], /box-sizing:\s*border-box/);
+  });
+});

@@ -343,6 +343,9 @@
 
 /* The panel under a short post: the Bluesky posts it will become */
 .short-composer {
+  /* Full column width: the site-mode pane centres its children, which would shrink it to a strip */
+  box-sizing: border-box;
+  inline-size: 100%;
   max-inline-size: var(--editor-measure, 46rem);
   margin: var(--size-xl) auto 0;
   padding: var(--size-m);

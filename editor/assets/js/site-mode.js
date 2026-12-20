@@ -699,7 +699,7 @@ async function onMore(id) {
     case 'unpublish': {
       // The confirmation names the live URL, which needs the site's address
       await siteInfoLoaded;
-      const text = confirmText('unpublish', { title: meta.title || 'Untitled', liveUrl: liveUrl(meta) });
+      const text = confirmText('unpublish', { title: meta.title || 'Untitled', liveUrl: liveUrl(meta), short: isShortPost(meta) });
       // A post with sent Bluesky posts offers to delete them too (ticked)
       const sent = hasSent(await sharesOf(getCurrentDocId()));
       const box = sent ? deleteChoice() : null;
@@ -707,7 +707,7 @@ async function onMore(id) {
       return;
     }
     case 'delete':
-      if (await els.confirm.ask(confirmText('delete', { title: meta.title || 'Untitled', liveUrl: null }))) deleteCurrent();
+      if (await els.confirm.ask(confirmText('delete', { title: meta.title || 'Untitled', liveUrl: null, short: isShortPost(meta) }))) deleteCurrent();
       return;
     default:
   }

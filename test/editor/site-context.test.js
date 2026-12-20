@@ -160,6 +160,11 @@ describe('editor site context', () => {
       'The live page stops working once the site rebuilds. The post stays here as a draft.');
   });
 
+  it('a short post (no title) is named as one', () => {
+    assert.equal(confirmText('unpublish', { title: '', liveUrl: null, short: true }).heading, 'Unpublish this short post?');
+    assert.equal(confirmText('delete', { title: '', liveUrl: null, short: true }).heading, 'Delete this short post?');
+  });
+
   it('confirmation for delete explains what is lost', () => {
     assert.deepEqual(confirmText('delete', { title: 'Hello', liveUrl: null }), {
       heading: 'Delete "Hello"?',

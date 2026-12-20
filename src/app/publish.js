@@ -90,17 +90,26 @@ export function publishErrorResponse(err) {
 }
 
 /**
- * `siteUrl` from `<site>/config/data.js` (imported fresh), or null.
+ * `siteUrl` from `<site>/config/data.js` (imported fresh), or null. The file may
+ * export an object or, as Cook allows, a (possibly async) function returning
+ * one. A function whose source gives siteUrl as one plain string is not run: a
+ * site's data function may fetch and write files (snapshots) on each call.
+ * Otherwise it is called with no arguments, as Cook calls it.
  * @param {string} siteDir
  * @returns {Promise<string|null>}
  */
 export async function readSiteUrl(siteDir) {
   const file = join(siteDir, 'config', 'data.js');
   if (!existsSync(file)) return null;
+  const valid = (url) => (typeof url === 'string' && url ? url : null);
   try {
     const mod = await import(`${pathToFileURL(file).href}?t=${Date.now()}-${Math.random()}`);
-    const url = mod.default?.siteUrl;
-    return typeof url === 'string' && url ? url : null;
+    const exported = mod.default ?? mod;
+    if (typeof exported !== 'function') return valid(exported?.siteUrl);
+    const literals = [...readFileSync(file, 'utf8').matchAll(/\bsiteUrl\s*:\s*(['"`])(https?:\/\/[^'"`\s$]+)\1/g)];
+    if (literals.length === 1) return literals[0][2];
+    const data = await exported();
+    return valid(data?.siteUrl);
   } catch {
     return null;
   }

@@ -688,6 +688,28 @@ describe('readSiteUrl and checkLive', () => {
     assert.equal(await readSiteUrl(fx.site), null);
   });
 
+  test('readSiteUrl reads a config/data.js that exports an async function, as Cook does', async () => {
+    fx = makeGitSite({ remote: false });
+    const file = join(fx.site, 'config', 'data.js');
+    const marker = join(fx.site, 'ran.txt');
+    // A literal siteUrl is read without running the function (a site's data may fetch and write files).
+    writeFileSync(file, `import { writeFileSync } from 'node:fs';
+export default async function data() {
+  writeFileSync(${JSON.stringify(marker)}, 'ran');
+  return { siteUrl: 'https://fn.example', siteTitle: 'T' };
+}
+`);
+    assert.equal(await readSiteUrl(fx.site), 'https://fn.example');
+    assert.equal(existsSync(marker), false, 'the data function was not run');
+    // Worked out at build time: the function is called (with no arguments, as Cook calls it).
+    writeFileSync(file, "export default async function data(...args) { return { siteUrl: args.length ? 'wrong' : ['https://', 'computed.example'].join('') }; }\n");
+    assert.equal(await readSiteUrl(fx.site), 'https://computed.example');
+    writeFileSync(file, "export default function data() { return { siteUrl: 'https://sync.example'.slice(0) }; }\n");
+    assert.equal(await readSiteUrl(fx.site), 'https://sync.example');
+    writeFileSync(file, "export default async function data() { throw new Error('offline'); }\n");
+    assert.equal(await readSiteUrl(fx.site), null);
+  });
+
   test('checkLive compares page text', async () => {
     const page = '<html><body><h1>Hello</h1>\n  <p>Hi   there.</p></body></html>';
     const fetchWith = (status, body) => async () => new Response(body, { status });

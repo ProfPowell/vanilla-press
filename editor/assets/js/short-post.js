@@ -8,6 +8,8 @@
  * @module editor/short-post
  */
 
+import { SITE, displayMediaUrl } from './site-context.js';
+
 const LIMIT = 300;
 const DEBOUNCE_MS = 300;
 
@@ -72,9 +74,10 @@ function el(tag, attrs = {}, text) {
  * @param {() => { id: string, blocks: Object[], access?: string }|null} options.getDoc - the open post, with the blocks on screen
  * @param {(answer: { shareable: boolean|undefined, warnings: string[] }) => void} [options.onAnswer] - each preview's outcome
  * @param {number} [options.delayMs] - quiet time before a preview is asked for
+ * @param {string|null} [options.site] - the site being edited (its media are served under `/sites/<id>/media/`)
  * @returns {{ el: HTMLElement, schedule: () => void, refresh: () => Promise<void>, clear: () => void }}
  */
-export function createComposer({ api, getDoc, onAnswer, delayMs = DEBOUNCE_MS }) {
+export function createComposer({ api, getDoc, onAnswer, delayMs = DEBOUNCE_MS, site = SITE }) {
   const root = el('section', { class: 'short-composer', 'aria-label': 'Your post on Bluesky' });
   const heading = el('h2', { class: 'short-composer-title' }, 'Your post on Bluesky');
   const list = el('div', { class: 'short-composer-posts' });
@@ -93,7 +96,7 @@ export function createComposer({ api, getDoc, onAnswer, delayMs = DEBOUNCE_MS })
       const card = el('article', { class: 'short-composer-post', 'data-post': String(i + 1) });
       if (post.text) card.append(el('p', { class: 'short-composer-text' }, post.text));
       for (const image of post.images || []) {
-        card.append(el('img', { src: image.src, alt: image.alt || '', width: '96', height: '96' }));
+        card.append(el('img', { src: displayMediaUrl(image.src, site), alt: image.alt || '', width: '96', height: '96' }));
       }
       card.append(el('p', { class: 'short-composer-count', 'data-count': '' }, countText(post.count)));
       list.append(card);

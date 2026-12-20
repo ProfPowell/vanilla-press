@@ -134,19 +134,20 @@ export function moreMenuItems(meta, { siteMode, liveUrl }) {
 /**
  * The words of an Unpublish or Delete confirmation.
  * @param {'unpublish'|'delete'} kind
- * @param {{ title: string, liveUrl: string|null }} post
+ * @param {{ title: string, liveUrl: string|null, short?: boolean }} post - short: a short post (it has no title)
  * @returns {{ heading: string, body: string, confirm: string }}
  */
-export function confirmText(kind, { title, liveUrl }) {
+export function confirmText(kind, { title, liveUrl, short = false }) {
+  const what = short ? 'this short post' : `"${title}"`;
   if (kind === 'delete') {
     return {
-      heading: `Delete "${title}"?`,
+      heading: `Delete ${what}?`,
       body: 'This removes the post and its page file. It can be recovered only from git history.',
       confirm: 'Delete post',
     };
   }
   return {
-    heading: `Unpublish "${title}"?`,
+    heading: `Unpublish ${what}?`,
     body: `${liveUrl || 'The live page'} stops working once the site rebuilds. The post stays here as a draft.`,
     confirm: 'Unpublish',
   };

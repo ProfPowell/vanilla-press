@@ -191,3 +191,13 @@ describe('short post: the button', () => {
     assert.deepEqual(seen, [{ shareable: false, warnings: ['Careful'] }]);
   });
 });
+
+describe('short post: the preview\'s pictures', () => {
+  it('shows a library picture at the URL the app serves it from', async () => {
+    const api = { previewShares: async () => ({ posts: [{ text: 'Hi', count: 2, images: [{ src: '/media/a.jpg', alt: 'A' }, { src: 'https://x.test/b.jpg', alt: '' }], card: null }], warnings: [] }) };
+    const composer = mod.createComposer({ api, getDoc: () => ({ id: 'd1', blocks: [] }), delayMs: 1, site: 'my site' });
+    await composer.refresh();
+    const srcs = [...composer.el.querySelectorAll('img')].map((i) => i.getAttribute('src'));
+    assert.deepEqual(srcs, ['/sites/my%20site/media/a.jpg', 'https://x.test/b.jpg']);
+  });
+});

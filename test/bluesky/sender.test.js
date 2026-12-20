@@ -218,6 +218,19 @@ describe('bluesky sender', () => {
     const e2 = record(done.posts[1]).embed;
     assert.equal(e2.external.thumb, undefined);
   });
+
+  it('a card whose image cannot be read goes out without a thumb', async () => {
+    const client = await setup();
+    const card = { uri: 'https://example.com/posts/x/', title: 'X', description: '', image: 'https://elsewhere.example/x.jpg' };
+    const share = createShare(db, { docId: 'd', kind: 'card', did: DID, armed: true, posts: [post('New post', { card })] });
+    const readMedia = async () => { throw new Error('Only pictures in your media library can go to Bluesky.'); };
+    const done = await sendShare({ db, share, client, readMedia, fitImage: keepImage, now: NOW });
+    assert.equal(done.status, 'sent');
+    const embed = record(done.posts[0]).embed;
+    assert.equal(embed.$type, 'app.bsky.embed.external');
+    assert.equal(embed.external.uri, card.uri);
+    assert.equal(embed.external.thumb, undefined);
+  });
 });
 
 describe('fitForBluesky', () => {

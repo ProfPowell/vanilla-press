@@ -14,9 +14,9 @@ import { postUrlPath } from '../sync/paths.js';
 import { documentAccess } from '../sync/section-access.js';
 import { shortPostPlan, linkCardPlan, articleThreadPlan } from '../bluesky/compose.js';
 import {
-  createShare, updateShare, allShares, POST_COLLECTION,
+  createShare, getShare, updateShare, allShares, POST_COLLECTION,
 } from '../bluesky/shares.js';
-import { sendShare, facetsFor, embedFor } from '../bluesky/sender.js';
+import { sendShare, sendInFlight, facetsFor, embedFor } from '../bluesky/sender.js';
 import { fitForBluesky } from '../bluesky/images.js';
 import { newTid } from '../bluesky/tid.js';
 import { blueskyMessage } from '../bluesky/account.js';
@@ -65,12 +65,16 @@ async function openOrFail(db, bsky, share) {
 
 /**
  * Short post at Publish: send now (or, with `later`, keep it for Not sent yet).
- * A sent one is the edit path instead.
+ * A sent one is the edit path instead on an Update; a Publish (after an
+ * Unpublish that kept it) leaves it as it is.
  * @returns {Promise<{ share: Object, notEdited?: boolean }>}
  */
-export async function shortPostStep({ db, doc, shares, did, later, bsky }) {
+export async function shortPostStep({ db, doc, shares, did, later, bsky, kind = 'publish' }) {
   const active = activeShare(shares, ['short']);
-  if (active && active.status === 'sent') return { share: active, notEdited: !(await editShortPost({ db, doc, share: active, bsky })) };
+  if (active && active.status === 'sent') {
+    if (kind !== 'update') return { share: active };
+    return { share: active, notEdited: !(await editShortPost({ db, doc, share: active, bsky })) };
+  }
   const plan = shortPostPlan(doc);
   let share = active
     ? refreshPosts(db, active, plan.posts, did)
@@ -135,7 +139,7 @@ export async function editShortPost({ db, doc, share, bsky, now = Date.now }) {
 export async function longPostStep({ db, doc, shares, did, kind, text, pageUrl, later, bsky }) {
   const active = activeShare(shares, ['card', 'thread']);
   if (active && active.status === 'sent') return { share: active, arm: false };
-  let share = active;
+  let share = active ? refreshLongShare({ db, share: active, doc, pageUrl, did, text }) : null;
   if (!share) {
     const plan = kind === 'card' ? linkCardPlan(doc, { pageUrl, text: text || '' }) : articleThreadPlan(doc, { pageUrl });
     share = createShare(db, { docId: doc.id, kind, posts: plan.posts, did, armed: false });
@@ -146,6 +150,25 @@ export async function longPostStep({ db, doc, shares, did, kind, text, pageUrl, 
   return { share: updateShare(db, share.id, { armed: true }), arm: true };
 }
 
+/** The card or thread of a document with a share that sent nothing yet, or null. */
+export function waitingLongShare(shares) {
+  const s = activeShare(shares, ['card', 'thread']);
+  return s && s.status !== 'sent' && !s.posts.some((p) => p.cid) ? s : null;
+}
+
+/**
+ * A card or thread that sent nothing takes the document as it is now (its title,
+ * description, text), keeping its record keys; a card keeps the owner's text
+ * unless a new one is given.
+ */
+export function refreshLongShare({ db, share, doc, pageUrl, did, text }) {
+  if (share.posts.some((p) => p.cid)) return share;
+  const plan = share.kind === 'card'
+    ? linkCardPlan(doc, { pageUrl, text: typeof text === 'string' ? text : (share.posts[0] && share.posts[0].text) || '' })
+    : articleThreadPlan(doc, { pageUrl });
+  return refreshPosts(db, share, plan.posts, did);
+}
+
 /**
  * Unpublish: stop any wait; drop shares that sent nothing; with `deleteBluesky`,
  * delete every sent post (status `deleted`).
@@ -154,8 +177,12 @@ export async function longPostStep({ db, doc, shares, did, kind, text, pageUrl, 
 export async function unpublishStep({ db, shares, deleteBluesky, bsky }) {
   let client = null;
   let notDeleted = false;
-  for (const s of shares) {
-    if (bsky && bsky.runner) bsky.runner.cancel(s.id);
+  for (const given of shares) {
+    if (bsky && bsky.runner) bsky.runner.cancel(given.id);
+    // A send running now finishes first, so what it sends is deleted too.
+    const running = sendInFlight(given.id);
+    if (running) await running.catch(() => {});
+    const s = getShare(db, given.id) || given;
     if (s.status === 'dropped' || s.status === 'deleted') continue;
     const sentAny = s.posts.some((p) => p.cid);
     if (!sentAny) {

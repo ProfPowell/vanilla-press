@@ -23,6 +23,7 @@ import { sharesForDoc } from '../bluesky/shares.js';
 import { archivedBlueskyDid, hasArchivedBluesky, MARK_FIRST, SAVE_ID_FIRST } from '../bluesky/account.js';
 import {
   BlueskySendError, SHARE_KINDS, ONLY_PUBLIC, activeShare, shortPostStep, longPostStep, unpublishStep, recordSyndication,
+  waitingLongShare, refreshLongShare,
 } from './publish-bluesky.js';
 
 export { BlueskySendError };
@@ -363,9 +364,9 @@ export async function setPublished({
   let blueskyNotDeleted = false;
   try {
     if (shareKind === 'short') {
-      const step = await shortPostStep({ db, doc: saved, shares, did, later, bsky });
+      const step = await shortPostStep({ db, doc: saved, shares, did, later, bsky, kind });
       shared = step.share;
-      blueskyNotEdited = Boolean(step.notEdited);
+      blueskyNotEdited = kind === 'update' && Boolean(step.notEdited);
     } else if (shareKind === 'card' || shareKind === 'thread') {
       const step = await longPostStep({
         db, doc: saved, shares, did, kind: shareKind, text: shareRequest.text, later, bsky,
@@ -373,8 +374,17 @@ export async function setPublished({
       });
       shared = step.share;
       armShare = step.arm;
-    } else if (kind === 'update' && activeShare(shares, ['short'])?.status === 'sent') {
-      blueskyNotEdited = true; // not chosen in the Publish panel: Bluesky is left as it is
+    } else if (kind === 'update') {
+      // not chosen in the Publish panel: a sent short post is left as it is
+      if (activeShare(shares, ['short'])?.status === 'sent') blueskyNotEdited = true;
+      // A card or thread still waiting takes the post as updated, and waits for the new page.
+      const waiting = waitingLongShare(shares);
+      const waitingDid = waiting && archivedBlueskyDid(ws.siteDir);
+      const siteUrl = waitingDid ? await (deps.readSiteUrl || readSiteUrl)(ws.siteDir) : null;
+      if (siteUrl) {
+        shared = refreshLongShare({ db, share: waiting, doc: saved, pageUrl: publicUrl(siteUrl, saved, collectionsConfig), did: waitingDid });
+        armShare = waiting.armed && documentAccess(ws.siteDir, saved.meta) === 'public';
+      }
     } else if (kind === 'unpublish' && shares.length) {
       blueskyNotDeleted = (await unpublishStep({ db, shares, deleteBluesky, bsky })).notDeleted;
     }

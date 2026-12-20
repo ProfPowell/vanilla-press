@@ -41,6 +41,7 @@ export function mediaReader(mediaDir) {
   };
 }
 
+export const NO_THUMB_WARNING = "The card's image can't be sent, so the card will go out without one.";
 const MENTION_WARNING = (handle) => `@${handle} isn't a Bluesky account, so it will go out as plain text.`;
 const NO_OMISSIONS = Object.freeze({ code: 0, table: 0, embed: 0 });
 
@@ -60,9 +61,9 @@ const titleOf = (doc) => (doc ? doc.meta.title || doc.meta.slug : '');
  * }} ctx
  */
 export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, bluesky, liveTarget }) {
-  // Not sent yet: waiting for nothing (reserved, not armed) or failed.
+  // Not sent yet: reserved or failed, and not waiting for the live page.
   router.add('GET', `${prefix}/shares/pending`, (req, res) => {
-    const shares = pendingShares(db).filter((s) => s.status === 'failed' || !s.armed)
+    const shares = pendingShares(db).filter((s) => !s.armed)
       .map((s) => ({ ...summary(s), title: titleOf(getDocument(db, s.docId)) }));
     sendJson(res, 200, { shares });
   });
@@ -147,6 +148,10 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     const plan = kind === 'short' ? shortPostPlan(doc)
       : kind === 'card' ? linkCardPlan(doc, { pageUrl, text }) : articleThreadPlan(doc, { pageUrl });
     const warnings = [...plan.warnings];
+    const thumb = plan.posts.find((p) => p.card && p.card.image);
+    if (thumb) {
+      try { await bluesky.readMedia(thumb.card.image); } catch { warnings.push(NO_THUMB_WARNING); }
+    }
     const handles = [...new Set(plan.posts.flatMap((p) => findFacets(p.text).filter((f) => f.kind === 'mention').map((f) => f.value)))];
     if (handles.length) {
       let client = null;

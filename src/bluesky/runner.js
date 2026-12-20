@@ -11,6 +11,7 @@ import { sendShare } from './sender.js';
 import { blueskyMessage } from './account.js';
 
 export const NOT_LIVE = 'The page was not live yet, so nothing was sent.';
+export const NOT_PUBLIC = 'The post is no longer public, so nothing was sent.';
 
 const WAITING = new Set(['reserved', 'failed']);
 
@@ -23,11 +24,12 @@ const WAITING = new Set(['reserved', 'failed']);
  *   intervalMs?: number, maxMs?: number,
  *   setTimer?: (fn: () => any, ms: number) => any, clearTimer?: (h: any) => void, now?: () => number,
  *   onSent?: (share: import('./shares.js').Share) => void,
- * }} opts
+ *   shareable?: (docId: string) => boolean,
+ * }} opts - shareable: whether the document is still published and public, checked right before sending
  */
 export function createShareRunner({
   db, openClient, checkLive, readMedia, intervalMs = 10_000, maxMs = 300_000,
-  setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, onSent = () => {},
+  setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, onSent = () => {}, shareable = () => true,
 }) {
   /** shareId -> { timer, until, target } */
   const waits = new Map();
@@ -61,6 +63,11 @@ export function createShareRunner({
       return;
     }
     waits.delete(id);
+    // The page may still be live while the post was made friends-only or private since.
+    if (!shareable(share.docId)) {
+      updateShare(db, id, { armed: false, error: NOT_PUBLIC });
+      return;
+    }
     let done;
     try {
       const client = await openClient();

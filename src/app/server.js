@@ -271,8 +271,13 @@ export async function startApp({
       disarmAll(db);
       const openClient = () => (blueskyOptions.openClient || openBlueskyClient)({ env, siteDir: ws.siteDir, fetch: fetchImpl });
       const readMedia = mediaReader(ws.mediaDir);
+      // Right before a send: the post is still published and public (it may have been made friends-only since).
+      const shareable = (docId) => {
+        const doc = getDocument(db, docId);
+        return Boolean(doc && doc.meta.status === 'published' && documentAccess(ws.siteDir, doc.meta) === 'public');
+      };
       const runner = createShareRunner({
-        db, openClient, readMedia,
+        db, openClient, readMedia, shareable,
         checkLive: (target) => (blueskyOptions.checkLive || checkLive)({ ...target, fetch: fetchImpl }),
         ...(blueskyOptions.intervalMs ? { intervalMs: blueskyOptions.intervalMs } : {}),
         ...(blueskyOptions.maxMs ? { maxMs: blueskyOptions.maxMs } : {}),

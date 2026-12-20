@@ -6,7 +6,7 @@ import { startApp } from '../../src/app/server.js';
 import { resolveWorkspace, openWorkspaceDb } from '../../src/workspace/workspace.js';
 import { saveDocument, getDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
-import { getShare } from '../../src/bluesky/shares.js';
+import { getShare, updateShare } from '../../src/bluesky/shares.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
 import { makeGitSite, fakeClock, git, write } from './git-site-fixture.js';
 
@@ -192,5 +192,41 @@ describe('share routes', () => {
     assert.equal(card.data.posts[0].count, 7);
     const bad = await api(site(`/documents/${POST}/shares/preview`), { method: 'POST', body: { kind: 'poem' } });
     assert.equal(bad.status, 400);
+  });
+
+  test('preview warns when the card image cannot be sent', async () => {
+    const env = await makeSite();
+    withDb((db) => { const cur = getDocument(db, POST); saveDocument(db, { ...cur, meta: { ...cur.meta, image: 'https://elsewhere.example/x.jpg' } }); });
+    await start(env);
+    const card = await api(site(`/documents/${POST}/shares/preview`), { method: 'POST', body: { kind: 'card', text: 'Read it' } });
+    assert.equal(card.status, 200, JSON.stringify(card.data));
+    assert.ok(card.data.warnings.includes("The card's image can't be sent, so the card will go out without one."), JSON.stringify(card.data.warnings));
+  });
+
+  test('a failed share that is waiting again is not listed as not sent yet', async () => {
+    const env = await makeSite();
+    await start(env);
+    await signIn();
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    withDb((db) => updateShare(db, shareId, { status: 'failed', error: 'Bluesky was down.' }));
+    assert.equal((await api(site('/shares/pending'))).data.shares.length, 0);
+    withDb((db) => updateShare(db, shareId, { armed: false }));
+    assert.equal((await api(site('/shares/pending'))).data.shares.length, 1);
+  });
+
+  test('a waiting card is not sent once the post is made friends-only', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    withDb((db) => { const cur = getDocument(db, POST); saveDocument(db, { ...cur, meta: { ...cur.meta, access: 'friends' } }); });
+    await clock.advance(10_000);
+    for (let i = 0; i < 50 && withDb((db) => getShare(db, shareId)).armed; i += 1) await new Promise((r) => setTimeout(r, 20));
+    const kept = withDb((db) => getShare(db, shareId));
+    assert.equal(kept.status, 'reserved');
+    assert.equal(kept.error, 'The post is no longer public, so nothing was sent.');
+    assert.equal(posts().length, 0);
   });
 });

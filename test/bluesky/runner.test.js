@@ -27,7 +27,7 @@ describe('share runner', () => {
     db = null;
   });
 
-  async function setup(checkLive) {
+  async function setup(checkLive, { shareable } = {}) {
     standin = await startBlueskyStandin({ handle: HANDLE, did: DID, password: PASSWORD });
     db = new Database(':memory:');
     migrate(db);
@@ -43,6 +43,7 @@ describe('share runner', () => {
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
       now: clock.now,
+      ...(shareable ? { shareable } : {}),
     });
     const share = createShare(db, { docId: 'd1', kind: 'card', did: DID, armed: true, posts: [{ text: 'New post', images: [], card }] });
     return { clock, checks, share };
@@ -104,5 +105,19 @@ describe('share runner', () => {
     assert.equal(getShare(db, share.id).armed, false);
     await clock.advance(20_000);
     assert.equal(standin.records.size, 0);
+  });
+
+  it('does not send for a post that is no longer public', async () => {
+    let open = true;
+    const { clock, share } = await setup(() => true, { shareable: (docId) => docId === 'd1' && open });
+    runner.arm(share.id, target);
+    open = false; // saved as friends-only meanwhile: the old public page is still live
+    await clock.advance(10_000);
+    await runner.idle();
+    assert.equal(standin.records.size, 0);
+    const kept = getShare(db, share.id);
+    assert.equal(kept.status, 'reserved');
+    assert.equal(kept.armed, false);
+    assert.equal(kept.error, 'The post is no longer public, so nothing was sent.');
   });
 });

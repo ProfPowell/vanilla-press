@@ -10,7 +10,9 @@ import { ensureInstalled, runBuild } from '../../src/app/site-process.js';
 import { resolveWorkspace, openWorkspaceDb } from '../../src/workspace/workspace.js';
 import { getDocument, saveDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
-import { sharesForDoc, getShare } from '../../src/bluesky/shares.js';
+import { sharesForDoc, getShare, createShare } from '../../src/bluesky/shares.js';
+import { sendShare } from '../../src/bluesky/sender.js';
+import { unpublishStep } from '../../src/app/publish-bluesky.js';
 import { createShareRunner } from '../../src/bluesky/runner.js';
 import { createBlueskyClient } from '../../src/bluesky/client.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
@@ -126,12 +128,14 @@ describe('Bluesky at Publish', () => {
     assert.equal(getDocument(db, NOTE).meta.status, 'draft');
   });
 
+  let targets = [];
   function cardRunner(liveOn) {
     const clock = fakeClock();
     let checks = 0;
+    targets = [];
     runner = createShareRunner({
       db, openClient, readMedia: noMedia,
-      checkLive: async () => { checks += 1; return liveOn(checks); },
+      checkLive: async (t) => { checks += 1; targets.push(t); return liveOn(checks); },
       setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now,
     });
     return clock;
@@ -257,5 +261,52 @@ describe('Bluesky at Publish', () => {
     await setPublished({ ws, db, docId: POST, publish: true, deps: deps() });
     assert.equal(existsSync(join(fx.site, 'data/syndication.json')), false);
     assert.equal(standin.calls.length, 0);
+  });
+
+  test('an Update while a card waits refreshes its posts and waits for the new page', async () => {
+    const ws = await setup();
+    const clock = cardRunner(() => false);
+    await setPublished({ ws, db, docId: POST, publish: true, share: { kind: 'card', text: 'New post' }, deps: deps({ runner }) });
+    const before = sharesForDoc(db, POST)[0];
+    const cur = getDocument(db, POST);
+    const next = saveDocument(db, { ...cur, meta: { ...cur.meta, title: 'Hello again' }, blocks: [para('A longer article now.')] });
+    syncDocument(ws, next, { collectionsConfig: {}, previousDoc: cur });
+    await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    const [share] = sharesForDoc(db, POST);
+    assert.equal(sharesForDoc(db, POST).length, 1);
+    assert.equal(share.posts[0].card.title, 'Hello again');
+    assert.equal(share.posts[0].text, 'New post');
+    assert.equal(share.posts[0].rkey, before.posts[0].rkey);
+    assert.equal(share.armed, true);
+    await clock.advance(10_000);
+    await runner.idle();
+    assert.equal(clock.pending(), 1); // one wait, not two
+    assert.ok(targets.at(-1).expectedText.includes('A longer article now.'));
+  });
+
+  test('unpublish waits for a send in flight, then deletes what it sent', async () => {
+    await setup();
+    const client = await openClient();
+    const share = createShare(db, { docId: NOTE, kind: 'short', did: DID, armed: true, posts: [{ text: 'Racing', images: [], card: null }] });
+    const sending = sendShare({ db, share, client, readMedia: noMedia });
+    const res = await unpublishStep({ db, shares: [share], deleteBluesky: true, bsky: { openClient, runner: null } });
+    await sending;
+    assert.equal(res.notDeleted, false);
+    assert.equal(posts().length, 0);
+    assert.equal(getShare(db, share.id).status, 'deleted');
+  });
+
+  test('publishing again after unpublish keeps the sent post and says nothing about edits', async () => {
+    const ws = await setup();
+    const on = deps({ editsEnabled: () => true });
+    await setPublished({ ws, db, docId: NOTE, publish: true, share: { kind: 'short' }, deps: on });
+    await setPublished({ ws, db, docId: NOTE, publish: false, deleteBluesky: false, deps: on });
+    editNote(ws, 'Back again.');
+    const res = await setPublished({ ws, db, docId: NOTE, publish: true, share: { kind: 'short' }, deps: on });
+    assert.equal(res.kind, 'publish');
+    assert.equal(res.blueskyNotEdited, undefined);
+    assert.equal(calls('putRecord').length, 0);
+    assert.equal(sharesForDoc(db, NOTE).length, 1);
+    assert.equal(posts().length, 1);
   });
 });

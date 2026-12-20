@@ -51,7 +51,10 @@ export async function embedFor(post, deps) {
   }
   if (post.card) {
     const external = { uri: post.card.uri, title: post.card.title || '', description: post.card.description || '' };
-    if (post.card.image) external.thumb = await uploadImage(post.card.image, deps);
+    // A thumb that can't be read or sent is left off: the card still goes out.
+    if (post.card.image) {
+      try { external.thumb = await uploadImage(post.card.image, deps); } catch { /* no thumb */ }
+    }
     return { $type: 'app.bsky.embed.external', external };
   }
   return null;
@@ -78,6 +81,15 @@ async function createOrFind(client, rkey, record) {
 
 /** Sends running now, by share id: a second send of the same share joins the first. */
 const inFlight = new Map();
+
+/**
+ * The send of a share that is running now, or null.
+ * @param {string} id
+ * @returns {Promise<import('./shares.js').Share>|null}
+ */
+export function sendInFlight(id) {
+  return inFlight.get(id) || null;
+}
 
 /**
  * Send the posts of a share that have no cid yet, in order. Works from the

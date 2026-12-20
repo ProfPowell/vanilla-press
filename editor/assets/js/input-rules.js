@@ -18,6 +18,8 @@ import { inputRules, wrappingInputRule, textblockTypeInputRule,
 import { schema } from './schema.js';
 import { inlineMarkHandler } from './inline-marks.js';
 import { charRuleSpecs } from './chars/char-rules.js';
+import { getCurrentMeta } from './meta-state.js';
+import { isShortPost } from './short-post.js';
 
 /**
  * Code block: ``` optionally followed by language → code_block
@@ -101,15 +103,26 @@ function inlineMarkRules() {
   ));
 }
 
-export function buildInputRules() {
+/** A rule that does nothing (the text stays as typed) while `allowed()` is false. */
+function onlyWhen(allowed, rule) {
+  return new InputRule(rule.match, (state, match, start, end) => (allowed() ? rule.handler(state, match, start, end) : null));
+}
+
+/**
+ * @param {{ blocksAllowed?: () => boolean }} [options] - false (the open post is a short post, by default) leaves `#`, `>`, `-`, `1.`,
+ *   backticks and `---` as typed: only text and images make a short post
+ */
+export function buildInputRules({ blocksAllowed = () => !isShortPost(getCurrentMeta()) } = {}) {
   return inputRules({
     rules: [
-      codeBlockRule(),
-      ...headingRules(),
-      blockquoteRule(),
-      bulletListRule(),
-      orderedListRule(),
-      hrRule(),
+      ...[
+        codeBlockRule(),
+        ...headingRules(),
+        blockquoteRule(),
+        bulletListRule(),
+        orderedListRule(),
+        hrRule(),
+      ].map((rule) => onlyWhen(blocksAllowed, rule)),
       ...inlineMarkRules(),
       ...charRuleSpecs().map(r => new InputRule(r.match, r.handler)),
     ],

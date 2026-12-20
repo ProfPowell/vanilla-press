@@ -335,3 +335,26 @@
   border: none !important;
   margin: 0 !important;
 }
+
+/* A short post has no title line */
+.ProseMirror h1.doc-title.doc-title-none {
+  display: none;
+}
+
+/* The panel under a short post: the Bluesky posts it will become */
+.short-composer {
+  max-inline-size: var(--editor-measure, 46rem);
+  margin: var(--size-xl) auto 0;
+  padding: var(--size-m);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-m, 8px);
+  font-size: var(--font-size-s);
+}
+.short-composer[hidden] { display: none; }
+.short-composer-title { margin-block: 0 var(--size-s); font-size: var(--font-size-s); }
+.short-composer-post { margin-block-end: var(--size-s); padding-block-end: var(--size-s); border-block-end: 1px solid var(--color-border); }
+.short-composer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.short-composer-post img { object-fit: cover; margin-inline-end: var(--size-2xs); border-radius: 4px; }
+.short-composer-count { margin: var(--size-2xs) 0 0; color: var(--color-text-subtle); font-variant-numeric: tabular-nums; }
+.short-composer-warnings { margin: 0; padding-inline-start: var(--size-m); color: var(--color-warning, #b45309); }
+.short-composer-warnings:empty { display: none; }

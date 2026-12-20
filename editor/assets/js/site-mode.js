@@ -39,6 +39,7 @@ import { getCurrentMeta, getCurrentDocId } from './meta-state.js';
 import { saveDocument, loadDocument, deleteDoc, exportDocument, getEditorDoc } from './editor.js';
 import { toBlockAst, toRegionsAst } from './ast.js';
 import { altWarnings, altWarningText, accessWarningText, cardWarningText } from './alt-check.js';
+import { isShortPost, publishLabel, blueskyReady } from './short-post.js';
 import { paneTheme, applyPaneTheme, siteThemes } from './pane-theme.js';
 
 const SETTINGS_KEY = 'vp.settingsHidden';
@@ -383,15 +384,33 @@ export function onMetaUpdate(meta) {
     // Another post is open: a live poll (and its result) belonged to the last one.
     clearTimeout(liveTimer);
     liveTimer = null;
+    blueskyKnown = null; // Services may have changed since the last post
     setHeld(false);
     for (const el of [els.actionState, els.saveState]) el.title = '';
     show(els.actionState, '');
     if (savedShown) showSaved(savedShown);
     if (SITE) loadHeld(getCurrentDocId());
   }
-  els.primary.textContent = primaryAction(meta).text;
+  els.primary.textContent = primaryLabel(meta);
+  if (isShortPost(meta) && blueskyKnown === null) loadBlueskyReady();
   refreshMenu(meta);
   showPaneTheme(meta);
+}
+
+/** Whether Bluesky is ready on the Services screen: null until asked, then true or false. */
+let blueskyKnown = null;
+
+/** The primary button's text: Publish and post to Bluesky for a public short post when Bluesky is ready. */
+function primaryLabel(meta) {
+  const { text } = primaryAction(meta);
+  return text === 'Publish' ? publishLabel(meta, blueskyKnown === true) : text;
+}
+
+/** Ask Services once whether Bluesky is ready, then relabel the button. */
+async function loadBlueskyReady() {
+  blueskyKnown = false;
+  try { blueskyKnown = blueskyReady(await api.getServices()); } catch { /* not ready: plain Publish */ }
+  if (els) els.primary.textContent = primaryLabel(getCurrentMeta());
 }
 
 /** Ask the server whether the opened post has saved edits that are not live yet (survives a reload). */

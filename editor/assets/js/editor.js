@@ -6,7 +6,7 @@
  * @module editor/editor
  */
 
-import { EditorState, Plugin } from 'prosemirror-state';
+import { EditorState, Plugin, TextSelection } from 'prosemirror-state';
 import { EditorView, Decoration, DecorationSet } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import { history } from 'prosemirror-history';
@@ -25,6 +25,7 @@ import { blockHandlesPlugin } from './block-handles.js';
 import { toBlockAst, toRegionsAst, fromBlockAst } from './ast.js';
 import { regionPlan, storedRegionPlan, regionGuard, applyRegionPlan, REGIONS_META, selectRegionOrBody } from './regions.js';
 import { collectionOutput } from '../../../src/sync/paths.js';
+import { isShortPost, titleAttrs, insertAllowed, createComposer } from './short-post.js';
 import { titleOf, titleKeymap, titlePastePlugin, metaLineText } from './title.js';
 import { slugIsHandEdited, isPlaceholderSlug, slugAfterTitleEdit } from './slug.js';
 import { getCurrentMeta, setCurrentMeta, resetCurrentMeta,
@@ -103,6 +104,7 @@ function titleEdited(title) {
   const meta = getCurrentMeta();
   setCurrentMeta({ title, slug: slugAfterTitleEdit(meta, title, { handEdited: slugHandEdited }) });
   if (window.__onMetaUpdate) window.__onMetaUpdate(getCurrentMeta());
+  syncShortPost();
 }
 
 /**
@@ -124,7 +126,9 @@ function createTitleDecorationsPlugin() {
         }, { side: -1, key: `meta-line:${text}`, ignoreSelection: true });
         const title = state.doc.firstChild;
         const decorations = [metaLine];
-        if (title.content.size === 0) {
+        const hidden = titleAttrs(getCurrentMeta());
+        if (hidden) decorations.push(Decoration.node(0, title.nodeSize, hidden)); // a short post has no title
+        else if (title.content.size === 0) {
           decorations.push(Decoration.node(0, title.nodeSize, { 'data-placeholder': 'Untitled' }));
         }
         return DecorationSet.create(state.doc, decorations);
@@ -135,6 +139,7 @@ function createTitleDecorationsPlugin() {
 
 /** Redraw the meta line after the meta changed without an edit (status, collection). */
 export function refreshMetaLine() {
+  syncShortPost();
   if (editorView) editorView.dispatch(editorView.state.tr.setMeta('addToHistory', false));
 }
 
@@ -143,6 +148,29 @@ export function metaEdited() {
   setSaveStatus('unsaved');
   postDrafts?.edited();
   debouncedSave();
+}
+
+// --- Short posts (notes) ---
+
+/** The panel under a short post's text: the Bluesky posts it will become. Made with the editor. */
+let shortComposer = null;
+
+/**
+ * Show or hide the short-post composer for the open post, and refresh its preview.
+ * @param {{ focus?: boolean }} [options] - put the cursor in the text (a short post has no title to start in)
+ */
+function syncShortPost({ focus = false } = {}) {
+  if (!shortComposer || !editorView) return;
+  const meta = getCurrentMeta();
+  const short = isShortPost(meta);
+  shortComposer.el.hidden = !short;
+  document.querySelector('.editor-pane')?.toggleAttribute('data-short-post', short);
+  if (!short) return shortComposer.clear();
+  shortComposer.schedule();
+  if (focus && editorView.state.doc.childCount > 1) {
+    const pos = editorView.state.doc.firstChild.nodeSize + 1;
+    try { editorView.dispatch(editorView.state.tr.setSelection(TextSelection.create(editorView.state.doc, pos)).setMeta('addToHistory', false)); } catch { /* the first block holds no text */ }
+  }
 }
 
 // --- Slash command plugin ---
@@ -326,6 +354,7 @@ export function initEditor() {
       if (window.__onEditorUpdate) {
         window.__onEditorUpdate(newState);
       }
+      if (transaction.docChanged) shortComposer?.schedule();
 
       // A save's own clean-up (attributes the server removed) is already saved
       // (The trailing paragraph after a last image, block-nav.js, is appended
@@ -344,6 +373,14 @@ export function initEditor() {
   // Expose for external use
   window.__editorView = editorView;
   window.__editorSchema = schema;
+
+  shortComposer = createComposer({
+    api,
+    getDoc: () => ({ id: getCurrentDocId(), blocks: toBlockAst(editorView.state.doc) }),
+  });
+  shortComposer.el.hidden = true;
+  editorEl.after(shortComposer.el);
+  getBlockPalette().allow = (entry) => insertAllowed(getCurrentMeta(), entry);
 
   initPostDrafts();
   initPatterns();
@@ -548,6 +585,7 @@ export async function loadDocument(id) {
     if (window.__onMetaUpdate) {
       window.__onMetaUpdate(getCurrentMeta());
     }
+    syncShortPost({ focus: true });
 
     if (saveHold) {
       setSaveStatus('error', saveHold);

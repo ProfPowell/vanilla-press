@@ -211,6 +211,8 @@ export class BlockPalette {
     this.triggerPos = null;
     /** Where the entry goes when opened from a `+` handle, else null */
     this.insertAfter = null;
+    /** (entry) => boolean: which entries the open post may insert (null: all) */
+    this.allow = null;
 
     this._entries = [...PALETTE_ENTRIES];
     this._patternEntries = [];
@@ -473,7 +475,8 @@ export class BlockPalette {
   }
 
   get _allEntries() {
-    return [...this._entries, ...this._componentEntries, ...this._patternEntries];
+    const all = [...this._entries, ...this._componentEntries, ...this._patternEntries];
+    return this.allow ? all.filter((e) => this.allow(e)) : all;
   }
 
   render() {

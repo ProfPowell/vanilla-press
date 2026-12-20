@@ -301,6 +301,16 @@ export const api = {
     return request(`/documents/${encodeURIComponent(id)}/live`);
   },
 
+  /** What a short post would look like on Bluesky: { posts: [{ text, count, images, card }], warnings, omitted }. `body.blocks` previews the text on screen. */
+  previewShares(id, body) {
+    return request(`/documents/${encodeURIComponent(id)}/shares/preview`, { method: 'POST', body });
+  },
+
+  /** The Services screen's state, with no keys: { groups: [{ services: [{ id, ready }] }] } (app only). */
+  getServices() {
+    return request('/services', { base: APP_BASE });
+  },
+
   /** Backup state: { pending, lastPushAt, error, connected, lastPushKind }. */
   getStatus() {
     return request('/status');

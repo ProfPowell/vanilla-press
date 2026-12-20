@@ -194,6 +194,18 @@ describe('share routes', () => {
     assert.equal(bad.status, 400);
   });
 
+  test('preview of a short post can use the blocks on screen instead of the saved ones', async () => {
+    const env = await makeSite();
+    await start(env);
+    const blocks = [{ type: 'paragraph', children: [{ type: 'text', value: 'Typed just now' }] }];
+    const shown = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short', blocks } });
+    assert.equal(shown.status, 200, JSON.stringify(shown.data));
+    assert.equal(shown.data.posts[0].text, 'Typed just now');
+    assert.equal(shown.data.posts[0].count, 14);
+    const bad = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short', blocks: 'nope' } });
+    assert.equal(bad.status, 400);
+  });
+
   test('preview warns when the card image cannot be sent', async () => {
     const env = await makeSite();
     withDb((db) => { const cur = getDocument(db, POST); saveDocument(db, { ...cur, meta: { ...cur.meta, image: 'https://elsewhere.example/x.jpg' } }); });

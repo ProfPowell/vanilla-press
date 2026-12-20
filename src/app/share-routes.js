@@ -135,17 +135,18 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     sendJson(res, 200, { share: summary(updateShare(db, share.id, { status: 'dropped', armed: false })) });
   });
 
-  // What the post would look like on Bluesky. Writes nothing.
+  // What the post would look like on Bluesky. Writes nothing. `blocks` (optional) are the text on
+  // screen in the editor, used in place of the saved ones, so the preview follows what is typed.
   router.add('POST', `${prefix}/documents/:id/shares/preview`, async (req, res) => {
     const doc = getDocument(db, req.params.id);
     if (!doc) return sendJson(res, 404, { error: 'Document not found' });
-    const { kind, text = '' } = req.body || {};
-    if (!['short', 'card', 'thread'].includes(kind) || typeof text !== 'string') {
-      return sendJson(res, 400, { error: 'Expected { kind: short, card or thread, text?: string }' });
+    const { kind, text = '', blocks } = req.body || {};
+    if (!['short', 'card', 'thread'].includes(kind) || typeof text !== 'string' || (blocks !== undefined && !Array.isArray(blocks))) {
+      return sendJson(res, 400, { error: 'Expected { kind: short, card or thread, text?: string, blocks?: array }' });
     }
     const collectionsConfig = getCollectionsConfig(db);
     const pageUrl = publicUrl(await readSiteUrl(ws.siteDir), doc, collectionsConfig) || postUrlPath(doc, collectionsConfig);
-    const plan = kind === 'short' ? shortPostPlan(doc)
+    const plan = kind === 'short' ? shortPostPlan(blocks ? { ...doc, blocks } : doc)
       : kind === 'card' ? linkCardPlan(doc, { pageUrl, text }) : articleThreadPlan(doc, { pageUrl });
     const warnings = [...plan.warnings];
     const thumb = plan.posts.find((p) => p.card && p.card.image);

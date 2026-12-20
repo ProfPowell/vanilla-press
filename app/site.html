@@ -57,6 +57,7 @@
           <div class="actions">
             <button type="button" id="preview-btn">Preview site</button>
             <button type="button" id="new-post" class="primary"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>New post</button>
+            <button type="button" id="new-note"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>New short post</button>
           </div>
         </div>
         <p id="preview-error" class="error" role="alert" hidden></p>
@@ -69,6 +70,8 @@
           <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span class="visually-hidden">Search posts</span><input type="search" id="post-search" placeholder="Search posts" autocomplete="off"/></label>
         </div>
         <ul id="posts" class="post-list" aria-labelledby="posts-title"></ul>
+        <h2 id="notes-title" hidden>Notes</h2>
+        <ul id="notes" class="post-list" aria-labelledby="notes-title" hidden></ul>
         <p id="empty" class="empty" hidden><picture><source srcset="/brand/svg/seal-vanilla-medium.svg" media="(prefers-color-scheme: dark)"/><img src="/brand/svg/seal-ink-medium.svg" alt="" width="64" height="64"/></picture><span id="empty-text"></span></p>
       </section>
 

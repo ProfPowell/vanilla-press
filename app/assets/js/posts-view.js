@@ -3,8 +3,10 @@
  * @module posts-view
  */
 import { formatDate } from './app-api.js';
+import { shortPostPlan } from '../../../src/bluesky/compose.js';
 
 const isPost = (d) => d.meta?.collection === 'posts';
+export const isNote = (d) => d.meta?.collection === 'notes';
 const isPublished = (d) => d.meta?.status === 'published';
 const sortKey = (d) => String(d.meta?.published || d.meta?.updated || d.meta?.created || '');
 
@@ -53,4 +55,27 @@ export function emptyText(filter, query) {
   if (filter === 'published') return 'Nothing published yet.';
   if (filter === 'drafts') return 'No drafts. Start a new post.';
   return 'No posts yet. Start a new post.';
+}
+
+const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/**
+ * What one Notes row shows: the first 80 characters of the body.
+ * @param {object} doc
+ */
+export function noteRowModel(doc) {
+  const meta = doc.meta || {};
+  const body = (shortPostPlan(doc).posts[0].text || '').replace(/\s+/g, ' ').trim();
+  const text = Array.from(segmenter.segment(body), (s) => s.segment).slice(0, 80).join('');
+  return {
+    text: text || 'Empty note',
+    path: `/notes/${meta.slug || ''}`,
+    statusText: isPublished(doc) ? 'Published' : 'Draft',
+    date: formatDate(meta.published || meta.updated || meta.created),
+  };
+}
+
+/** Notes, newest first. @param {Array<object>} docs */
+export function listNotes(docs) {
+  return (docs || []).filter(isNote).sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
 }

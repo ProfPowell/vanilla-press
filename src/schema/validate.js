@@ -52,7 +52,9 @@ export function validate(doc, { components } = {}) {
   // Meta validation
   if (doc.meta && typeof doc.meta === 'object') {
     // A draft may be untitled (title ''); publishing needs a title (plan ruling P1).
-    const untitledDraft = doc.meta.title === '' && doc.meta.status === 'draft';
+    // A short post (notes collection) has no title at all.
+    const isNote = doc.meta.collection === 'notes';
+    const untitledDraft = doc.meta.title === '' && (doc.meta.status === 'draft' || isNote);
     for (const field of requiredMeta) {
       if (field === 'title' && untitledDraft) continue;
       if (field === 'title' && doc.meta.title === '' && doc.meta.status === 'published') {

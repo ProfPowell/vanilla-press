@@ -1,5 +1,6 @@
+import { newShortPostSlug } from '../../../src/sync/paths.js';
 import { api, h, listComponents, setComponent } from './app-api.js';
-import { filterPosts, filterCounts, rowModel, emptyText } from './posts-view.js';
+import { filterPosts, filterCounts, rowModel, emptyText, noteRowModel, listNotes } from './posts-view.js';
 import { packageRows, toggleOutcome } from './components-view.js';
 import { SECTIONS, LATER, sectionFromSearch, sectionHref } from './site-nav.js';
 import { syncText, backupText } from './sites-view.js';
@@ -33,7 +34,23 @@ function postRow(doc) {
         h('span', { class: 'date' }, m.date))));
 }
 
+function noteRow(doc) {
+  const m = noteRowModel(doc);
+  return h('li', {},
+    h('a', { href: editorUrl(doc.id) },
+      h('span', { class: 'post-main' },
+        h('span', { class: 'post-title' }, m.text),
+        h('span', { class: 'post-path' }, m.path)),
+      h('span', { class: 'post-side' },
+        h('span', { class: 'post-status', 'data-state': m.statusText.toLowerCase() },
+          h('span', { class: 'dot', 'aria-hidden': 'true' }), m.statusText),
+        h('span', { class: 'date' }, m.date))));
+}
+
 function renderPosts() {
+  const notes = listNotes(allDocs);
+  $('notes').replaceChildren(...notes.map(noteRow));
+  $('notes').hidden = $('notes-title').hidden = notes.length === 0;
   const counts = filterCounts(allDocs);
   for (const btn of document.querySelectorAll('#post-filters button')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.filter === view.filter));
@@ -137,6 +154,24 @@ $('new-post').addEventListener('click', async (e) => {
       method: 'POST',
       body: {
         meta: { title: '', slug: `untitled-${stamp}`, collection: 'posts', status: 'draft' },
+        blocks: [{ type: 'paragraph', children: [] }],
+      },
+    });
+    location.href = editorUrl(doc.id);
+  } catch (err) {
+    showError(err.message);
+    btn.disabled = false;
+  }
+});
+
+$('new-note').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const doc = await api(`${base}/documents`, {
+      method: 'POST',
+      body: {
+        meta: { title: '', slug: newShortPostSlug(new Date()), collection: 'notes', status: 'draft', access: 'public' },
         blocks: [{ type: 'paragraph', children: [] }],
       },
     });

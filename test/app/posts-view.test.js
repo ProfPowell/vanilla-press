@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterPosts, filterCounts, rowModel, emptyText } from '../../app/assets/js/posts-view.js';
+import { filterPosts, filterCounts, rowModel, emptyText, isNote, noteRowModel } from '../../app/assets/js/posts-view.js';
 import { formatDate } from '../../app/assets/js/app-api.js';
 
 const doc = (id, meta) => ({ id, meta: { collection: 'posts', status: 'draft', ...meta } });
@@ -56,4 +56,15 @@ test('emptyText', () => {
   assert.equal(emptyText('all', ''), 'No posts yet. Start a new post.');
   assert.equal(emptyText('published', ''), 'Nothing published yet.');
   assert.equal(emptyText('drafts', '  '), 'No drafts. Start a new post.');
+});
+
+test('the Notes list shows the first 80 characters of the body', () => {
+  const note = (text) => ({ id: 'n', meta: { collection: 'notes', slug: 'n-1', status: 'draft' }, blocks: [{ type: 'paragraph', children: [{ type: 'text', value: text }] }] });
+  assert.equal(isNote(note('x')), true);
+  assert.equal(isNote(docs[0]), false);
+  assert.equal(noteRowModel(note('a'.repeat(100))).text, 'a'.repeat(80));
+  assert.equal(noteRowModel(note('hello')).text, 'hello');
+  assert.equal(noteRowModel({ ...note(''), blocks: [] }).text, 'Empty note');
+  assert.equal(noteRowModel(note('x')).path, '/notes/n-1');
+  assert.equal(filterPosts([note('x')], { filter: 'all', query: '' }).length, 0);
 });

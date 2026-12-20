@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { collectionOutput, outputPaths, postUrlPath } from '../../src/sync/paths.js';
+import { collectionOutput, outputPaths, postUrlPath, newShortPostSlug } from '../../src/sync/paths.js';
 
 const doc = (collection, slug, status) => ({ id: '1', meta: { title: 'T', slug, collection, status }, blocks: [] });
 
@@ -39,5 +39,15 @@ describe('postUrlPath', () => {
     assert.equal(postUrlPath(doc('pages', 'hello', 'published')), '/hello/');
     assert.equal(postUrlPath(doc('posts', 'hello', 'published'), { posts: { path: '/blog/' } }), '/blog/hello/');
     assert.equal(postUrlPath(doc('notes', 'n1', 'draft'), { notes: { path: 'a/b' } }), '/a/b/n1/');
+  });
+});
+
+describe('notes collection', () => {
+  it('notes collection builds to src/notes/<slug>.html with layout note', () => {
+    assert.deepEqual(collectionOutput('notes'), { path: 'notes', layout: 'note' });
+    assert.equal(outputPaths(doc('notes', 'n-1', 'published')).html, 'src/notes/n-1.html');
+  });
+  it('newShortPostSlug is n-YYYYMMDD-HHMMSS in UTC', () => {
+    assert.equal(newShortPostSlug(new Date('2026-12-19T18:30:05Z')), 'n-20261219-183005');
   });
 });

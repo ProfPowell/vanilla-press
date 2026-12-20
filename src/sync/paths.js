@@ -13,7 +13,7 @@
  */
 export function collectionOutput(collection, collectionsConfig = {}) {
   const isPages = collection === 'pages';
-  const defaults = { path: isPages ? '' : collection, layout: isPages ? 'page' : 'post' };
+  const defaults = { path: isPages ? '' : collection, layout: isPages ? 'page' : collection === 'notes' ? 'note' : 'post' };
   const override = (collectionsConfig && collectionsConfig[collection]) || {};
   return {
     path: typeof override.path === 'string' ? override.path : defaults.path,
@@ -49,4 +49,15 @@ export function postUrlPath(doc, collectionsConfig) {
   const { slug, collection } = doc.meta;
   const dir = collectionOutput(collection, collectionsConfig).path.replace(/^\/+|\/+$/g, '');
   return `/${dir ? dir + '/' : ''}${slug}/`;
+}
+
+/**
+ * Slug for a short post: `n-YYYYMMDD-HHMMSS` in UTC. Never a 4-digit year, so
+ * it cannot clash with the `/notes/<year>/` pages. Browser-safe (shared with the editor).
+ * @param {Date} now
+ * @returns {string}
+ */
+export function newShortPostSlug(now) {
+  const iso = now.toISOString(); // 2026-12-19T18:30:05.000Z
+  return `n-${iso.slice(0, 10).replace(/-/g, '')}-${iso.slice(11, 19).replace(/:/g, '')}`;
 }

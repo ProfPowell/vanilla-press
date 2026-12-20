@@ -87,6 +87,12 @@ describe('validate', () => {
       assert.equal(result.valid, true, result.errors.join('; '));
     });
 
+    it('a published note may be untitled, a published post may not', () => {
+      const note = validate({ id: 'x', meta: { ...baseMeta, title: '', status: 'published', collection: 'notes' }, blocks: [] });
+      assert.equal(note.valid, true);
+      const post = validate({ id: 'x', meta: { ...baseMeta, title: '', status: 'published', collection: 'posts' }, blocks: [] });
+      assert.equal(post.valid, false);
+    });
     it('requires a title on a published post', () => {
       const result = validate({ id: 'x', meta: { ...baseMeta, title: '', status: 'published' }, blocks: [] });
       assert.equal(result.valid, false);

@@ -26,10 +26,11 @@ export const BACKUP_PATHS = Object.freeze(['content', 'src/media', 'config/vp.js
  */
 export const THEME_PATHS = Object.freeze(['config/theme.json', 'src/assets/themes']);
 /**
- * Snapshots Cook writes during every build: social feed snapshots and the notes archive (data/notes).
- * Committed by Publish, Update and Unpublish, never by a backup.
+ * Snapshots Cook writes during every build: social feed snapshots, the notes archive (data/notes)
+ * and the notes media upload list (data/notes-media.json, a file). Committed by Publish, Update and
+ * Unpublish, never by a backup.
  */
-export const FEED_SNAPSHOT_PATHS = Object.freeze(['data/social-feeds', 'data/notes']);
+export const FEED_SNAPSHOT_PATHS = Object.freeze(['data/social-feeds', 'data/notes', 'data/notes-media.json']);
 /**
  * Which Bluesky posts belong to which page: committed by Publish, Update and Unpublish,
  * and alone by a late send (a short post sent from Not sent yet), never by a backup.

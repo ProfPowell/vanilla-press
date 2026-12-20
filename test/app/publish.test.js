@@ -362,6 +362,14 @@ describe('setPublished', () => {
     assert.ok(remoteFiles().includes('data/notes/2026.json'));
   });
 
+  test('publish commits data/notes-media.json when it changed', async () => {
+    const ws = setup();
+    write(fx.site, 'data/notes-media.json', JSON.stringify({ media: [] }, null, 2) + '\n');
+    const res = await setPublished({ site: { id: 's' }, ws, db, docId: ID, publish: true, deps: deps() });
+    assert.equal(res.status, 'pushed');
+    assert.ok(remoteFiles().includes('data/notes-media.json'));
+  });
+
   test('publish on a site with no data/social-feeds still commits and pushes', async () => {
     const ws = setup();
     assert.equal(existsSync(join(fx.site, 'data', 'social-feeds')), false);

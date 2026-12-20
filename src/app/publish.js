@@ -205,7 +205,8 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
   const wasPublished = previous.meta.status === 'published';
   if (update && !wasPublished) throw new PublishRejectedError(422, { error: 'This post is not published: use Publish' });
   const kind = !publish ? 'unpublish' : wasPublished ? 'update' : 'publish';
-  if (publish && !String(previous.meta.title ?? '').trim()) {
+  // A short post (notes collection) has no title.
+  if (publish && previous.meta.collection !== 'notes' && !String(previous.meta.title ?? '').trim()) {
     throw new PublishRejectedError(422, { error: 'Give the post a title before publishing.' });
   }
   if (publish && deps.components) {
@@ -330,7 +331,7 @@ export async function setPublished({ ws, db, docId, publish, update = false, con
     // Publish/Update carry the theme setting and custom themes (R3); Unpublish does not.
     // All three carry the feed snapshots: the build ran, so they are current.
     const themePaths = publish ? [...THEME_PATHS] : [];
-    const commit = () => deps.commitPaths(ws.siteDir, [...BACKUP_PATHS, ...themePaths, ...FEED_SNAPSHOT_PATHS, ...pages], `${label}: ${saved.meta.title}`);
+    const commit = () => deps.commitPaths(ws.siteDir, [...BACKUP_PATHS, ...themePaths, ...FEED_SNAPSHOT_PATHS, ...pages], `${label}: ${saved.meta.title || saved.meta.slug}`);
     sha = publish ? await commitWithTheme(ws, deps.readHead || gitReadHead, commit) : await commit();
   }
 

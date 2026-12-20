@@ -162,6 +162,18 @@ describe('setPublished', () => {
     assert.equal(off.kind, 'unpublish');
   });
 
+  test('an untitled note publishes; the commit and page use the slug', async () => {
+    const ws = setup();
+    const cur = getDocument(db, ID);
+    saveDocument(db, { ...cur, meta: { ...cur.meta, title: '', slug: 'n-20261219-183005', collection: 'notes' } });
+    const res = await setPublished({ site: {}, ws, db, docId: ID, publish: true, deps: deps() });
+    assert.equal(res.kind, 'publish');
+    assert.equal(getDocument(db, ID).meta.status, 'published');
+    assert.equal(lastRemote(), 'Publish: n-20261219-183005');
+    assert.ok(remoteFiles().includes('src/notes/n-20261219-183005.html'));
+    assert.ok(!remoteShow('src/notes/n-20261219-183005.html').includes('${title}'));
+  });
+
   test('publish and update refuse a post with no title', async () => {
     const ws = setup();
     const cur = getDocument(db, ID);

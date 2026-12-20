@@ -12,7 +12,9 @@ import { sendJson } from '../server/router.js';
 import { getDocument } from '../store/content.js';
 import { getCollectionsConfig } from '../sync/site-files.js';
 import { documentAccess } from '../sync/section-access.js';
-import { postUrlPath } from '../sync/paths.js';
+import { postUrlPath, outputPaths } from '../sync/paths.js';
+import { syncDocument } from '../sync/to-site.js';
+import { mediaAltLookup } from '../media/alt-lookup.js';
 import { mediaFileOf } from '../media/usage.js';
 import { ACCEPTED } from '../media/types.js';
 import { GitNotConnectedError } from '../git/git.js';
@@ -21,7 +23,7 @@ import { sendShare } from '../bluesky/sender.js';
 import { shortPostPlan, linkCardPlan, articleThreadPlan } from '../bluesky/compose.js';
 import { graphemeCount, findFacets } from '../bluesky/text.js';
 import { blueskyMessage } from '../bluesky/account.js';
-import { THEME_PATHS, SYNDICATION_PATHS } from './site-git.js';
+import { THEME_PATHS, SYNDICATION_PATHS, postPages } from './site-git.js';
 import { themeConflictResolver } from './site-theme.js';
 import { readSiteUrl, publicUrl } from './publish.js';
 import { recordSyndication, ONLY_PUBLIC } from './publish-bluesky.js';
@@ -56,8 +58,8 @@ const titleOf = (doc) => (doc ? doc.meta.title || doc.meta.slug : '');
  *   ws: import('../workspace/workspace.js').Workspace,
  *   db: import('better-sqlite3').Database,
  *   backup: { exclusive: Function }, writes: Function,
- *   git: { commitPaths: Function, push: Function, gitStatus: Function },
- *   bluesky: { openClient: Function, readMedia: Function, runner: ReturnType<typeof import('../bluesky/runner.js').createShareRunner> },
+ *   git: { commitPaths: Function, push: Function, gitStatus: Function, hasHead: Function, readHead: Function, changedSinceHead: Function },
+ *   bluesky: { openClient: Function, resolveHandle: Function, readMedia: Function, runner: ReturnType<typeof import('../bluesky/runner.js').createShareRunner> },
  *   liveTarget: (doc: Object) => Promise<{ url: string, expectedText: string }|null>,
  * }} ctx
  */
@@ -88,7 +90,7 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     return { share, doc };
   }
 
-  // Send: a short post goes now, then data/syndication.json is committed alone and pushed;
+  // Send: a short post goes now, then data/syndication.json and the post's page are committed and pushed;
   // a link card or thread waits for the live page again.
   router.add('POST', `${prefix}/shares/:id/send`, async (req, res) => {
     const found = sendable(req.params.id);
@@ -111,10 +113,20 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     if (share.status !== 'sent') return sendJson(res, 409, { error: 'bluesky', message: share.error, shareId: share.id });
     try {
       const status = await backup.exclusive(() => writes(async () => {
-        recordSyndication(ws, db, getCollectionsConfig(db));
+        const collectionsConfig = getCollectionsConfig(db);
         const st = await git.gitStatus(ws.siteDir);
+        // VP quit after the send at Publish, before its commit: the page never went live, so it
+        // goes with the record (written as Publish writes it). A page already live is left as it
+        // is: an edit saved since waits for Update.
+        const current = getDocument(db, doc.id) || doc;
+        const html = outputPaths(current, collectionsConfig).html;
+        const neverLive = st.isRepo && Boolean(html)
+          && (!(await git.hasHead(ws.siteDir)) || (await git.readHead(ws.siteDir, html)) === null);
+        if (neverLive) syncDocument(ws, current, { mediaAlt: mediaAltLookup(db), collectionsConfig });
+        recordSyndication(ws, db, collectionsConfig);
         if (!st.isRepo) return 'saved';
-        await git.commitPaths(ws.siteDir, [...SYNDICATION_PATHS], `Record Bluesky post for ${titleOf(doc)}`);
+        const pages = neverLive ? await postPages(ws, doc.id, html, { git, collectionsConfig }) : [];
+        await git.commitPaths(ws.siteDir, [...SYNDICATION_PATHS, ...pages], `Record Bluesky post for ${titleOf(doc)}`);
         if (!st.hasRemote || !st.hasUpstream) return 'saved';
         try {
           await git.push(ws.siteDir, { yieldUntracked: [...THEME_PATHS], resolveConflicts: themeConflictResolver(ws) });
@@ -137,6 +149,11 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     if (!share) return sendJson(res, 404, { error: 'There is no such share.' });
     if (share.status === 'sent' || share.status === 'deleted') {
       return sendJson(res, 409, { error: 'This was sent to Bluesky already. Unpublish the post to delete it there.' });
+    }
+    // A thread that failed part-way: what is on Bluesky can only go by an Unpublish.
+    const onBluesky = share.posts.findIndex((p) => p.cid);
+    if (onBluesky >= 0) {
+      return sendJson(res, 409, { error: `Part ${onBluesky + 1} is on Bluesky already. Send the rest, or unpublish the post to delete it.` });
     }
     bluesky.runner.cancel(share.id);
     sendJson(res, 200, { share: summary(updateShare(db, share.id, { status: 'dropped', armed: false })) });
@@ -168,16 +185,11 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
       try { await bluesky.readMedia(thumb.card.image); } catch { warnings.push(NO_THUMB_WARNING); }
     }
     const handles = [...new Set(plan.posts.flatMap((p) => findFacets(p.text).filter((f) => f.kind === 'mention').map((f) => f.value)))];
-    if (handles.length) {
-      let client = null;
-      try { client = await bluesky.openClient(); } catch { /* Bluesky isn't ready: no mention check */ }
-      if (client) {
-        for (const handle of handles) {
-          let did = null;
-          try { did = await client.resolveHandle(handle); } catch { continue; }
-          if (!did) warnings.push(MENTION_WARNING(handle));
-        }
-      }
+    // Looked up signed out: a preview never signs in (Bluesky allows few sign-ins).
+    for (const handle of handles) {
+      let did = null;
+      try { did = await bluesky.resolveHandle(handle); } catch { continue; } // Bluesky isn't ready: no check
+      if (!did) warnings.push(MENTION_WARNING(handle));
     }
     sendJson(res, 200, {
       posts: plan.posts.map((p) => ({ text: p.text, count: graphemeCount(p.text), images: p.images, card: p.card })),

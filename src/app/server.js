@@ -31,7 +31,7 @@ import { mountServiceRoutes } from './service-routes.js';
 import { mountShareRoutes, mediaReader } from './share-routes.js';
 import { createShareRunner } from '../bluesky/runner.js';
 import { disarmAll } from '../bluesky/shares.js';
-import { openBlueskyClient, blueskyEditsEnabled } from '../bluesky/account.js';
+import { openBlueskyClient, blueskyAccount, blueskyEditsEnabled } from '../bluesky/account.js';
 import { createImageSearch } from '../services/image-search.js';
 import { createLookup } from '../lookup/index.js';
 import { clearTmp } from '../programs/import.js';
@@ -269,7 +269,9 @@ export async function startApp({
       const writes = createLock();
       // Bluesky: nothing pending is sent by itself after a restart (it shows as Not sent yet).
       disarmAll(db);
-      const openClient = () => (blueskyOptions.openClient || openBlueskyClient)({ env, siteDir: ws.siteDir, fetch: fetchImpl });
+      // One signed-in client per site for the life of the server (Bluesky allows few sign-ins).
+      const account = blueskyAccount({ env, siteDir: ws.siteDir, fetch: fetchImpl, open: blueskyOptions.openClient || openBlueskyClient });
+      const { openClient } = account;
       const readMedia = mediaReader(ws.mediaDir);
       // Right before a send: the post is still published and public (it may have been made friends-only since).
       const shareable = (docId) => {
@@ -284,7 +286,7 @@ export async function startApp({
         ...(blueskyOptions.setTimer ? { setTimer: blueskyOptions.setTimer, clearTimer: blueskyOptions.clearTimer } : {}),
         ...(blueskyOptions.now ? { now: blueskyOptions.now } : {}),
       });
-      const bluesky = { openClient, readMedia, runner, editsEnabled: () => blueskyEditsEnabled(env) };
+      const bluesky = { openClient, resolveHandle: account.resolveHandle, readMedia, runner, editsEnabled: () => blueskyEditsEnabled(env) };
       const { liveTarget } = mountSiteGit(router, prefix, { site, ws, db, backup, writes, roots, bluesky });
       mountShareRoutes(router, prefix, { ws, db, backup, writes, git, bluesky, liveTarget });
       mountLayoutRoutes(router, prefix, {

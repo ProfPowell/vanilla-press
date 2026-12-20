@@ -68,15 +68,16 @@ export function createShareRunner({
       updateShare(db, id, { armed: false, error: NOT_PUBLIC });
       return;
     }
-    let done;
     try {
       const client = await openClient();
-      done = await sendShare({ db, share, client, readMedia });
+      await sendShare({ db, share, client, readMedia });
     } catch (err) {
-      done = updateShare(db, id, { status: 'failed', error: blueskyMessage(err) });
+      // Dropped (or sent) meanwhile: keep what it is now.
+      const latest = getShare(db, id);
+      if (latest && WAITING.has(latest.status)) updateShare(db, id, { status: 'failed', error: blueskyMessage(err) });
     }
-    done = updateShare(db, id, { armed: false });
-    if (done.status === 'sent') onSent(done);
+    const done = updateShare(db, id, { armed: false });
+    if (done && done.status === 'sent') onSent(done);
   }
 
   return {

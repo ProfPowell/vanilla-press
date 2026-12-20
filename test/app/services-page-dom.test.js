@@ -13,6 +13,7 @@ const saved = {};
 const svc = (id, label, over = {}) => ({ id, label, needsKey: true, hasKey: false, enabled: true, ready: false, signupUrl: `https://${id}.test/`, ...over });
 let state;
 let pending; // [{ id, body, resolve(ok) }]
+let checkAnswer = () => Response.json({ ok: true, handle: 'me.test' });
 
 function stateOf(id) {
   return state.groups.flatMap((g) => g.services).find((s) => s.id === id);
@@ -28,6 +29,9 @@ before(async () => {
         svc('pexels', 'Pexels'),
       ] },
       { id: 'ai', label: 'AI generation', services: [] },
+      { id: 'social', label: 'Social', services: [
+        svc('bluesky', 'Bluesky', { hasKey: true, ready: true, keyParts: ['Handle', 'App password'], signupUrl: 'https://bsky.app/settings/app-passwords' }),
+      ] },
       { id: 'collection-lookups', label: 'Collection lookups', services: [
         svc('openlibrary', 'Open Library', { needsKey: false, ready: true, signupUrl: null }),
         svc('upcitemdb', 'UPCitemdb', { needsKey: false, ready: true, signupUrl: null, hint: '100 barcode lookups a day' }),
@@ -36,6 +40,7 @@ before(async () => {
     ],
   };
   globalThis.fetch = (url, init = {}) => {
+    if (String(url).endsWith('/check')) return Promise.resolve(checkAnswer());
     if (init.method !== 'PUT') return Promise.resolve(Response.json(state));
     const id = decodeURIComponent(String(url).split('/').pop());
     const body = JSON.parse(init.body);
@@ -229,5 +234,28 @@ describe('Services screen: a key in two parts (IGDB)', () => {
   it('a service with a hint shows it on its card; one without shows none', () => {
     assert.equal(card('upcitemdb').querySelector('.service-hint').textContent, '100 barcode lookups a day');
     assert.equal(card('openlibrary').querySelector('.service-hint'), null);
+  });
+});
+
+describe('Services screen: Check Bluesky', () => {
+  const check = async () => {
+    card('bluesky').querySelector('button[data-action="check"]').dispatchEvent(new win.Event('click', { bubbles: true }));
+    await tick();
+    return card('bluesky').querySelector('[data-check]').textContent;
+  };
+
+  it('says who it signed in as', async () => {
+    checkAnswer = () => Response.json({ ok: true, handle: 'me.test' });
+    assert.equal(await check(), 'Signed in as @me.test');
+  });
+
+  it('shows a refusal from the app as it is', async () => {
+    checkAnswer = () => Response.json({ error: 'Unknown service: bluesky' }, { status: 404 });
+    assert.equal(await check(), 'Unknown service: bluesky');
+  });
+
+  it('shows plain words, never an error from the page itself', async () => {
+    checkAnswer = () => Response.json(null); // an answer the page can't read: answer.ok throws
+    assert.equal(await check(), "Couldn't check Bluesky. Try again.");
   });
 });

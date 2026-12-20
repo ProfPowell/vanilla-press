@@ -27,7 +27,7 @@ describe('share runner', () => {
     db = null;
   });
 
-  async function setup(checkLive, { shareable } = {}) {
+  async function setup(checkLive, { shareable, openClient } = {}) {
     standin = await startBlueskyStandin({ handle: HANDLE, did: DID, password: PASSWORD });
     db = new Database(':memory:');
     migrate(db);
@@ -35,7 +35,7 @@ describe('share runner', () => {
     const checks = [];
     runner = createShareRunner({
       db,
-      openClient: () => createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: standin.fetch }),
+      openClient: openClient || (() => createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: standin.fetch })),
       checkLive: async (target) => { checks.push(target); return checkLive(checks.length); },
       readMedia: noMedia,
       intervalMs: 10_000,
@@ -119,5 +119,20 @@ describe('share runner', () => {
     assert.equal(kept.status, 'reserved');
     assert.equal(kept.armed, false);
     assert.equal(kept.error, 'The post is no longer public, so nothing was sent.');
+  });
+  it('a share dropped while its send fails stays dropped', async () => {
+    let id = null;
+    const openClient = async () => {
+      updateShare(db, id, { status: 'dropped', armed: false }); // Drop pressed meanwhile
+      throw new Error('Bluesky was down.');
+    };
+    const { clock, share } = await setup(() => true, { openClient });
+    id = share.id;
+    runner.arm(share.id, target);
+    await clock.advance(10_000);
+    await runner.idle();
+    const kept = getShare(db, share.id);
+    assert.equal(kept.status, 'dropped');
+    assert.equal(kept.armed, false);
   });
 });

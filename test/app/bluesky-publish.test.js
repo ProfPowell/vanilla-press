@@ -10,7 +10,7 @@ import { ensureInstalled, runBuild } from '../../src/app/site-process.js';
 import { resolveWorkspace, openWorkspaceDb } from '../../src/workspace/workspace.js';
 import { getDocument, saveDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
-import { sharesForDoc, getShare, createShare } from '../../src/bluesky/shares.js';
+import { sharesForDoc, getShare, createShare, updateShare } from '../../src/bluesky/shares.js';
 import { sendShare } from '../../src/bluesky/sender.js';
 import { unpublishStep } from '../../src/app/publish-bluesky.js';
 import { createShareRunner } from '../../src/bluesky/runner.js';
@@ -344,5 +344,17 @@ describe('Bluesky at Publish', () => {
     assert.equal(calls('putRecord').length, 0);
     assert.equal(sharesForDoc(db, NOTE).length, 1);
     assert.equal(posts().length, 1);
+  });
+  test('unpublish deletes the sent part of a dropped thread', async () => {
+    await setup();
+    const client = await openClient();
+    const made = createShare(db, { docId: POST, kind: 'thread', did: DID, armed: true, posts: [{ text: 'One', images: [], card: null }] });
+    const sent = await sendShare({ db, share: made, client, readMedia: noMedia });
+    assert.equal(posts().length, 1);
+    const dropped = updateShare(db, sent.id, { status: 'dropped', armed: false }); // dropped before Drop refused it
+    const res = await unpublishStep({ db, shares: [dropped], deleteBluesky: true, bsky: { openClient, runner: null } });
+    assert.equal(res.notDeleted, false);
+    assert.equal(posts().length, 0);
+    assert.equal(getShare(db, sent.id).status, 'deleted');
   });
 });

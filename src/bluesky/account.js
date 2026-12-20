@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serviceKey, readServices } from '../services/store.js';
-import { createBlueskyClient, BlueskyError } from './client.js';
+import { createBlueskyClient, resolveBlueskyHandle, BlueskyError } from './client.js';
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -47,6 +47,13 @@ export function blueskyCredentials(env = process.env) {
   return clean && appPassword ? { handle: clean, appPassword } : null;
 }
 
+/** Whether Bluesky is switched on on the Services screen (on unless switched off). */
+export function blueskyEnabled(env = process.env) {
+  return readServices(env).bluesky?.enabled !== false;
+}
+
+export const ADD_KEY_FIRST = 'Add your Bluesky handle and app password first.';
+export const TURNED_OFF = 'Turn Bluesky on in Services first.';
 export const MARK_FIRST = 'Mark your Bluesky account to archive in Social settings first.';
 export const SAVE_ID_FIRST = "Save your Bluesky account's ID in Social settings first.";
 const DIFFERENT = 'your site archives a different Bluesky account.';
@@ -54,7 +61,7 @@ const DIFFERENT = 'your site archives a different Bluesky account.';
 /** Sign in with the saved key (no site check). Uses the stand-in addresses when env sets them. */
 export async function signInBluesky({ env = process.env, fetch = globalThis.fetch } = {}) {
   const creds = blueskyCredentials(env);
-  if (!creds) throw new BlueskyError('Other', 'Add your Bluesky handle and app password first.');
+  if (!creds) throw new BlueskyError('Other', ADD_KEY_FIRST);
   return createBlueskyClient({
     ...creds,
     fetch,
@@ -69,14 +76,90 @@ export async function signInBluesky({ env = process.env, fetch = globalThis.fetc
  * @throws {BlueskyError}
  */
 export async function openBlueskyClient({ env = process.env, siteDir, fetch = globalThis.fetch } = {}) {
-  if (!blueskyCredentials(env)) throw new BlueskyError('Other', 'Add your Bluesky handle and app password first.');
-  if (!hasArchivedBluesky(siteDir)) throw new BlueskyError('Other', MARK_FIRST);
-  if (!archivedBlueskyDid(siteDir)) throw new BlueskyError('Other', SAVE_ID_FIRST);
+  const notReady = blueskyNotReady(env, siteDir);
+  if (notReady) throw notReady;
   const client = await signInBluesky({ env, fetch });
   if (client.did !== archivedBlueskyDid(siteDir)) {
     throw new BlueskyError('Other', `This app password is for ${client.handle}, but ${DIFFERENT}`);
   }
   return client;
+}
+
+/** Why VP can't post from the site's Bluesky account right now (no network), or null. */
+function blueskyNotReady(env, siteDir) {
+  if (!blueskyCredentials(env)) return new BlueskyError('Other', ADD_KEY_FIRST);
+  if (!blueskyEnabled(env)) return new BlueskyError('Other', TURNED_OFF);
+  if (!hasArchivedBluesky(siteDir)) return new BlueskyError('Other', MARK_FIRST);
+  if (!archivedBlueskyDid(siteDir)) return new BlueskyError('Other', SAVE_ID_FIRST);
+  return null;
+}
+
+const METHODS = ['createRecord', 'getRecord', 'putRecord', 'deleteRecord', 'uploadBlob'];
+
+/**
+ * A site's Bluesky account for the life of the server: one signed-in client,
+ * reused (its session renews itself), so sends don't sign in each time (Bluesky
+ * allows few sign-ins). It signs in again when the key, the switch or the
+ * site's account changes, and once when a call is refused because the session
+ * ended and could not be renewed. Handles are looked up without signing in.
+ * @param {{ env?: NodeJS.ProcessEnv, siteDir: string, fetch?: typeof fetch,
+ *   open?: (opts: { env: NodeJS.ProcessEnv, siteDir: string, fetch: typeof fetch }) => Promise<import('./client.js').BlueskyClient> }} opts
+ * @returns {{ openClient: () => Promise<import('./client.js').BlueskyClient>, resolveHandle: (handle: string) => Promise<string|null> }}
+ */
+export function blueskyAccount({ env = process.env, siteDir, fetch = globalThis.fetch, open = openBlueskyClient }) {
+  /** @type {{ key: string, promise: Promise<any> }|null} */
+  let current = null;
+
+  const keyNow = () => {
+    const creds = blueskyCredentials(env);
+    return JSON.stringify([creds && creds.handle, creds && creds.appPassword, archivedBlueskyDid(siteDir)]);
+  };
+
+  /** The signed-in client, wrapped so a call refused for an ended session signs in again and retries once. */
+  function signIn(key) {
+    const entry = { key, promise: null };
+    entry.promise = open({ env, siteDir, fetch }).then((client) => wrap(client, entry), (err) => {
+      if (current === entry) current = null; // a failed sign-in is not kept
+      throw err;
+    });
+    current = entry;
+    return entry.promise;
+  }
+
+  function wrap(client, entry) {
+    const wrapped = { ...client };
+    for (const name of METHODS) {
+      if (typeof client[name] !== 'function') continue;
+      wrapped[name] = async (...args) => {
+        try {
+          return await client[name](...args);
+        } catch (err) {
+          if (!(err instanceof BlueskyError) || err.code !== 'AuthFailed') throw err;
+          if (current === entry) current = null;
+          const fresh = await openClient();
+          return fresh[name](...args);
+        }
+      };
+    }
+    return wrapped;
+  }
+
+  async function openClient() {
+    const notReady = blueskyNotReady(env, siteDir);
+    if (notReady) throw notReady;
+    const key = keyNow();
+    if (current && current.key === key) return current.promise;
+    return signIn(key);
+  }
+
+  /** A handle's DID, or null; refuses (no lookup) when Bluesky isn't set up and on. */
+  async function resolveHandle(handle) {
+    if (!blueskyCredentials(env)) throw new BlueskyError('Other', ADD_KEY_FIRST);
+    if (!blueskyEnabled(env)) throw new BlueskyError('Other', TURNED_OFF);
+    return resolveBlueskyHandle(handle, { fetch, ...(env.VP_BLUESKY_APPVIEW_URL ? { appViewUrl: env.VP_BLUESKY_APPVIEW_URL } : {}) });
+  }
+
+  return { openClient, resolveHandle };
 }
 
 /** The plain-words message for a failed sign-in. */

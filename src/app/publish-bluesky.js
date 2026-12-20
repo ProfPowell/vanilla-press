@@ -183,8 +183,9 @@ export async function unpublishStep({ db, shares, deleteBluesky, bsky }) {
     const running = sendInFlight(given.id);
     if (running) await running.catch(() => {});
     const s = getShare(db, given.id) || given;
-    if (s.status === 'dropped' || s.status === 'deleted') continue;
     const sentAny = s.posts.some((p) => p.cid);
+    // A dropped share with a sent part (dropped before Drop refused that) still has posts to delete.
+    if (s.status === 'deleted' || (s.status === 'dropped' && !sentAny)) continue;
     if (!sentAny) {
       updateShare(db, s.id, { status: 'dropped', armed: false });
       continue;

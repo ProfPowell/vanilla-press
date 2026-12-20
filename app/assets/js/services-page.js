@@ -176,7 +176,8 @@ groupsEl.addEventListener('click', async (e) => {
         ? [`Signed in as @${answer.handle}`, ...(answer.sites || []).filter((x) => !x.matches).map((x) => x.note)].join('. ')
         : answer.error;
     } catch (err) {
-      out.textContent = err.message;
+      // A refusal from the app says what it is; anything else gets plain words.
+      out.textContent = err.status ? err.message : "Couldn't check Bluesky. Try again.";
     }
     release();
     checkButton.focus();

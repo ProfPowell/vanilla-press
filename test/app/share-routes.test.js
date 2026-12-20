@@ -6,7 +6,7 @@ import { startApp } from '../../src/app/server.js';
 import { resolveWorkspace, openWorkspaceDb } from '../../src/workspace/workspace.js';
 import { saveDocument, getDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
-import { getShare, updateShare } from '../../src/bluesky/shares.js';
+import { getShare, updateShare, createShare } from '../../src/bluesky/shares.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
 import { makeGitSite, fakeClock, git, write } from './git-site-fixture.js';
 
@@ -42,6 +42,8 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 const site = (path) => `/api/sites/${siteId}${path}`;
 const posts = () => [...standin.records.values()].filter((r) => r.$type === 'app.bsky.feed.post');
+const signIns = () => standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.server.createSession')).length;
+const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i += 1) await new Promise((r) => setTimeout(r, 20)); };
 
 /** A site archiving the stand-in's account, with a note and a long post as drafts; returns the env. */
 async function makeSite() {
@@ -124,6 +126,8 @@ describe('share routes', () => {
     assert.deepEqual(pending.data.shares.map((s) => [s.id, s.docId, s.title, s.kind]), [[shareId, NOTE, SLUG, 'short']]);
     assert.ok(pending.data.shares[0].error);
 
+    // An edit saved since (not Updated) stays off the live site: its page is not committed.
+    withDb((db) => { const cur = getDocument(db, NOTE); syncDocument(ws, saveDocument(db, { ...cur, blocks: [para('Edited, not updated')] }), { collectionsConfig: {} }); });
     const sent = await api(site(`/shares/${shareId}/send`), { method: 'POST' });
     assert.equal(sent.status, 200, JSON.stringify(sent.data));
     assert.equal(sent.data.share.status, 'sent');
@@ -271,5 +275,97 @@ describe('share routes', () => {
     assert.equal(kept.status, 'reserved');
     assert.equal(kept.error, 'The post is no longer public, so nothing was sent.');
     assert.equal(posts().length, 0);
+  });
+  test('previews with a mention never sign in to Bluesky', async () => {
+    const env = await makeSite();
+    await start(env);
+    await signIn();
+    for (let i = 0; i < 10; i += 1) {
+      const res = await api(site(`/documents/${NOTE}/shares/preview`), { method: 'POST', body: { kind: 'short' } });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.deepEqual(res.data.warnings, ["@nobody.test isn't a Bluesky account, so it will go out as plain text."]);
+    }
+    assert.equal(signIns(), 0);
+  });
+
+  test('a Publish, a waiting card sent later and an Unpublish sign in once', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    const short = await api(site(`/documents/${NOTE}/publish`), { method: 'POST', body: { share: { kind: 'short' } } });
+    assert.equal(short.status, 200, JSON.stringify(short.data));
+    const card = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    assert.equal(card.status, 200, JSON.stringify(card.data));
+    await clock.advance(10_000);
+    await until(() => withDb((db) => getShare(db, card.data.share.id)).status === 'sent');
+    assert.equal(posts().length, 2);
+    const gone = await api(site(`/documents/${POST}/unpublish`), { method: 'POST', body: {} });
+    assert.equal(gone.status, 200, JSON.stringify(gone.data));
+    assert.equal(posts().length, 1);
+    assert.equal(signIns(), 1);
+    // A new key saved on Services is used from the next send on.
+    await api('/api/services/bluesky', { method: 'PUT', body: { key: `${HANDLE}\nwrong-pass` } });
+    const refused = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'Again' } } });
+    assert.equal(refused.status, 409, JSON.stringify(refused.data));
+    assert.equal(refused.data.message, "Bluesky didn't accept that app password.");
+  });
+
+  test('switching Bluesky off on Services stops sending', async () => {
+    const env = await makeSite();
+    await start(env);
+    await signIn();
+    const first = await api(site(`/documents/${NOTE}/publish`), { method: 'POST', body: { share: { kind: 'short' } } });
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    const off = await api('/api/services/bluesky', { method: 'PUT', body: { enabled: false } });
+    assert.equal(off.status, 200);
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.equal(res.data.message, 'Turn Bluesky on in Services first.');
+    assert.equal(posts().length, 1);
+  });
+
+  test('drop refuses a thread with a part on Bluesky already', async () => {
+    const env = await makeSite();
+    const shareId = withDb((db) => {
+      const made = createShare(db, { docId: POST, kind: 'thread', did: DID, posts: ['One', 'Two', 'Three'].map((text) => ({ text, images: [], card: null })) });
+      const sent = made.posts.map((p, i) => (i === 0 ? { ...p, cid: 'bafyreisent' } : p));
+      return updateShare(db, made.id, { status: 'failed', posts: sent, error: 'Bluesky was down.' }).id;
+    });
+    await start(env);
+    const res = await api(site(`/shares/${shareId}/drop`), { method: 'POST' });
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.deepEqual(res.data, { error: 'Part 1 is on Bluesky already. Send the rest, or unpublish the post to delete it.' });
+    assert.equal(withDb((db) => getShare(db, shareId)).status, 'failed');
+  });
+
+  test('a short post that failed on a draft is listed as not sent yet', async () => {
+    const env = await makeSite();
+    await start(env);
+    await signIn();
+    standin.failNext('createRecord');
+    const failed = await api(site(`/documents/${NOTE}/publish`), { method: 'POST', body: { share: { kind: 'short' } } });
+    assert.equal(failed.status, 409, JSON.stringify(failed.data));
+    assert.equal(withDb((db) => getDocument(db, NOTE)).meta.status, 'draft');
+    const pending = await api(site('/shares/pending'));
+    assert.deepEqual(pending.data.shares.map((s) => s.id), [failed.data.shareId]);
+  });
+
+  test('Send after a crash commits the short post\'s page with the syndication file', async () => {
+    const env = await makeSite();
+    // Published and its share reserved, then VP quit before the commit.
+    const shareId = withDb((db) => {
+      const cur = getDocument(db, NOTE);
+      const saved = saveDocument(db, { ...cur, meta: { ...cur.meta, status: 'published', published: '2026-12-19T12:00:00.000Z' } });
+      syncDocument(ws, saved, { collectionsConfig: {} });
+      return createShare(db, { docId: NOTE, kind: 'short', did: DID, posts: [{ text: 'Hi', images: [], card: null }] }).id;
+    });
+    await start(env);
+    await signIn();
+    const sent = await api(site(`/shares/${shareId}/send`), { method: 'POST' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.data));
+    const files = git(fx.remote, 'show', '--name-only', '--format=', 'main').split('\n').filter(Boolean).sort();
+    assert.ok(files.includes('data/syndication.json'), files.join(' '));
+    assert.ok(files.some((f) => f.startsWith('src/notes/') && f.includes(SLUG)), files.join(' '));
+    assert.equal(git(fx.site, 'status', '--porcelain', '--', 'src/notes'), '');
   });
 });

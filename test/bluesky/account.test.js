@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { archivedBlueskyDid, openBlueskyClient, blueskyEditsEnabled, blueskyMessage } from '../../src/bluesky/account.js';
+import {
+  archivedBlueskyDid, openBlueskyClient, blueskyEditsEnabled, blueskyMessage, blueskyAccount, TURNED_OFF,
+} from '../../src/bluesky/account.js';
 import { updateService } from '../../src/services/store.js';
 import { BlueskyError } from '../../src/bluesky/client.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
@@ -77,5 +79,63 @@ describe('bluesky account', () => {
     mkdirSync(join(root, 'config'), { recursive: true });
     writeFileSync(join(root, 'config', 'services.json'), JSON.stringify({ bluesky: { key: 'a\nb', edits: true } }));
     assert.equal(blueskyEditsEnabled(env), true);
+  });
+  it('a Bluesky switched off on Services is not set up', async () => {
+    social([{ service: 'bluesky', handle: 'me.test', did: DID, archive: true }]);
+    updateService('bluesky', { key: 'me.test\npw-1234', enabled: false }, env);
+    await assert.rejects(openBlueskyClient({ env, siteDir, fetch: standin.fetch }), { message: TURNED_OFF });
+    assert.equal(standin.calls.filter((c) => c.path.includes('createSession')).length, 0);
+  });
+
+  it('resolves a handle without signing in, at the app view env sets', async () => {
+    updateService('bluesky', { key: 'me.test\npw-1234' }, env);
+    const account = blueskyAccount({ env: { ...env, VP_BLUESKY_APPVIEW_URL: standin.url }, siteDir });
+    assert.equal(await account.resolveHandle('me.test'), DID);
+    assert.equal(await account.resolveHandle('nobody.test'), null);
+    assert.equal(standin.calls.filter((c) => c.path.includes('createSession')).length, 0);
+    assert.equal(standin.calls.filter((c) => c.path.includes('resolveHandle')).length, 2);
+  });
+
+  it('keeps one signed-in client, and signs in again only when it has to', async () => {
+    social([{ service: 'bluesky', handle: 'me.test', did: DID, archive: true }]);
+    updateService('bluesky', { key: 'me.test\npw-1234' }, env);
+    let opened = 0;
+    let refuseNext = false;
+    const open = async () => {
+      opened += 1;
+      const n = opened;
+      return {
+        did: DID, handle: 'me.test', pds: 'x', resolveHandle: async () => DID,
+        async deleteRecord() {
+          if (refuseNext) { refuseNext = false; throw new BlueskyError('AuthFailed', 'The Bluesky session ended and could not be renewed.'); }
+          return n;
+        },
+      };
+    };
+    const account = blueskyAccount({ env, siteDir, fetch: standin.fetch, open });
+    const [a] = await Promise.all([account.openClient(), account.openClient()]);
+    await account.openClient();
+    assert.equal(opened, 1, 'one sign-in for calls together and after');
+    assert.equal(a.did, DID);
+    // a session that can't be renewed: sign in again, once, and retry
+    refuseNext = true;
+    assert.equal(await a.deleteRecord({}), 2);
+    assert.equal(opened, 2);
+    await account.openClient();
+    assert.equal(opened, 2);
+    // a new key saved on Services
+    updateService('bluesky', { key: 'me.test\npw-5678' }, env);
+    await account.openClient();
+    assert.equal(opened, 3);
+    // switched off: refused, with no sign-in
+    updateService('bluesky', { enabled: false }, env);
+    await assert.rejects(account.openClient(), { message: TURNED_OFF });
+    assert.equal(opened, 3);
+    // a failed sign-in is not kept
+    updateService('bluesky', { enabled: true }, env);
+    let fail = true;
+    const flaky = blueskyAccount({ env, siteDir, fetch: standin.fetch, open: async () => { if (fail) { fail = false; throw new BlueskyError('Network', 'down'); } return open(); } });
+    await assert.rejects(flaky.openClient(), { message: 'down' });
+    assert.equal((await flaky.openClient()).did, DID);
   });
 });

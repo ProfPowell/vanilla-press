@@ -30,6 +30,22 @@ export class BlueskyError extends Error {
  */
 
 const trimSlash = (u) => u.replace(/\/+$/, '');
+const APPVIEW_URL = 'https://public.api.bsky.app';
+const ok = (r) => r.status >= 200 && r.status < 300;
+
+/** One HTTP exchange. Resolves { status, body }; throws Network on a failed fetch. */
+async function request(f, url, init, limit, scrub) {
+  let res;
+  try {
+    res = await f(url, { ...init, signal: AbortSignal.timeout(limit) });
+  } catch (e) {
+    const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    throw new BlueskyError('Network', scrub(timedOut ? 'Bluesky took too long to answer (timed out).' : `Could not reach Bluesky: ${e && e.message ? e.message : e}`));
+  }
+  let body = null;
+  try { body = await res.json(); } catch { body = null; }
+  return { status: res.status, body };
+}
 
 /** Turn an XRPC error answer into a BlueskyError. */
 function fromAnswer(status, body, scrub) {
@@ -45,32 +61,35 @@ function fromAnswer(status, body, scrub) {
 }
 
 /**
+ * A handle's DID from the public app view, without signing in (no token is sent).
+ * @param {string} handle
+ * @param {{ fetch?: typeof fetch, appViewUrl?: string, timeoutMs?: number, scrub?: (s: string) => string }} [opts]
+ * @returns {Promise<string|null>} null when there is no such account
+ */
+export async function resolveBlueskyHandle(handle, {
+  fetch: f = globalThis.fetch, appViewUrl = APPVIEW_URL, timeoutMs = 15000, scrub = String,
+} = {}) {
+  const r = await request(f, `${trimSlash(appViewUrl)}/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
+    { method: 'GET', headers: { Accept: 'application/json' } }, timeoutMs, scrub);
+  if (ok(r) && r.body && typeof r.body.did === 'string') return r.body.did;
+  if (r.status === 400 || r.status === 404) return null;
+  throw fromAnswer(r.status, r.body, scrub);
+}
+
+/**
  * Sign in and return a client for the account.
  * @param {{ handle: string, appPassword: string, fetch?: typeof fetch, plcUrl?: string, appViewUrl?: string }} opts
  * @returns {Promise<BlueskyClient>}
  */
 export async function createBlueskyClient({
   handle, appPassword, fetch: f = globalThis.fetch, timeoutMs = 15000, uploadTimeoutMs = 60000,
-  plcUrl = 'https://plc.directory', appViewUrl = 'https://public.api.bsky.app',
+  plcUrl = 'https://plc.directory', appViewUrl = APPVIEW_URL,
 }) {
   /** Keep the app password out of anything we say. */
   const scrub = (s) => (appPassword ? String(s).split(appPassword).join('***') : String(s));
 
   /** One HTTP exchange. Resolves { status, body }; throws Network on a failed fetch. */
-  async function exchange(url, init, limit = timeoutMs) {
-    let res;
-    try {
-      res = await f(url, { ...init, signal: AbortSignal.timeout(limit) });
-    } catch (e) {
-      const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
-      throw new BlueskyError('Network', scrub(timedOut ? 'Bluesky took too long to answer (timed out).' : `Could not reach Bluesky: ${e && e.message ? e.message : e}`));
-    }
-    let body = null;
-    try { body = await res.json(); } catch { body = null; }
-    return { status: res.status, body };
-  }
-
-  const ok = (r) => r.status >= 200 && r.status < 300;
+  const exchange = (url, init, limit = timeoutMs) => request(f, url, init, limit, scrub);
 
   async function getJson(url) {
     const r = await exchange(url, { method: 'GET', headers: { Accept: 'application/json' } });
@@ -78,12 +97,7 @@ export async function createBlueskyClient({
   }
 
   /** @param {string} h @returns {Promise<string|null>} */
-  async function resolveHandle(h) {
-    const r = await getJson(`${trimSlash(appViewUrl)}/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(h)}`);
-    if (ok(r) && r.body && typeof r.body.did === 'string') return r.body.did;
-    if (r.status === 400 || r.status === 404) return null;
-    throw fromAnswer(r.status, r.body, scrub);
-  }
+  const resolveHandle = (h) => resolveBlueskyHandle(h, { fetch: f, appViewUrl, timeoutMs, scrub });
 
   async function didDocument(did) {
     let url;

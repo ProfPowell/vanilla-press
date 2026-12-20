@@ -15,7 +15,7 @@ describe('services store', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('catalog has the groups and the four image services', () => {
-    assert.deepEqual(SERVICE_GROUPS.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups']);
+    assert.deepEqual(SERVICE_GROUPS.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups', 'social']);
     const by = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
     assert.equal(by.openverse.needsKey, false);
     assert.equal(by.unsplash.mode, 'link');
@@ -43,12 +43,12 @@ describe('services store', () => {
     assert.equal(statSync(join(dir, 'services.json')).mode & 0o777, 0o600);
   });
 
-  it('servicesState lists 4 groups, no key in the JSON, openverse ready with no file', () => {
+  it('servicesState lists 5 groups, no key in the JSON, openverse ready with no file', () => {
     assert.equal(existsSync(join(dir, 'services.json')), false);
     updateService('pixabay', { key: 'SECRET-KEY-123' }, env);
     const state = servicesState(env);
-    assert.equal(state.groups.length, 4);
-    assert.deepEqual(state.groups.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups']);
+    assert.equal(state.groups.length, 5);
+    assert.deepEqual(state.groups.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups', 'social']);
     assert.equal(state.groups[0].services.length, 4);
     assert.equal(JSON.stringify(state).includes('SECRET-KEY-123'), false);
     const by = Object.fromEntries(state.groups[0].services.map((s) => [s.id, s]));

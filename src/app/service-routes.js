@@ -13,6 +13,8 @@ import { SERVICES } from '../services/catalog.js';
 import { servicesState, updateService } from '../services/store.js';
 import { createImageSearch } from '../services/image-search.js';
 import { inspectFile } from '../media/inspect.js';
+import { listSites, getSite } from './registry.js';
+import { openBlueskyClient, blueskyMessage, hasArchivedBluesky } from '../bluesky/account.js';
 
 const PURPOSES = new Set(['picker', 'library']);
 const MAX_QUERY = 100;
@@ -51,6 +53,21 @@ export function mountServiceRoutes(router, {
       (enabled !== undefined && typeof enabled !== 'boolean');
     if (bad) return sendJson(res, 400, { error: 'Expected { key?: string|null, enabled?: boolean }' });
     sendJson(res, 200, updateService(id, { key, enabled }, env));
+  });
+
+  // Sign in with the saved Bluesky key and confirm it is the account the site archives.
+  // The answer is always 200 with { ok, handle } or { ok, error }; never the app password.
+  router.add('POST', '/api/services/bluesky/check', async (req, res) => {
+    const siteId = req.body && typeof req.body === 'object' ? req.body.siteId : undefined;
+    const sites = siteId ? [getSite(siteId, { env })].filter(Boolean) : listSites({ env });
+    const site = sites.find((s) => hasArchivedBluesky(s.path)) || sites[0];
+    if (!site) return sendJson(res, 200, { ok: false, error: 'Mark your Bluesky account to archive in Social settings first.' });
+    try {
+      const client = await openBlueskyClient({ env, siteDir: site.path, fetch });
+      sendJson(res, 200, { ok: true, handle: client.handle });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: blueskyMessage(err) });
+    }
   });
 
   router.add('GET', '/api/web-images', async (req, res) => {

@@ -12,6 +12,7 @@ export const SERVICE_GROUPS = [
   { id: 'sound-video', label: 'Sound and video' },
   { id: 'ai', label: 'AI generation' },
   { id: 'collection-lookups', label: 'Collection lookups' },
+  { id: 'social', label: 'Social posting' },
 ];
 
 /**
@@ -31,4 +32,5 @@ export const SERVICES = [
   { id: 'openlibrary', label: 'Open Library', group: 'collection-lookups', needsKey: false, signupUrl: null, mode: 'link' },
   { id: 'upcitemdb', label: 'UPCitemdb', group: 'collection-lookups', needsKey: false, signupUrl: null, mode: 'link', hint: '100 barcode lookups a day' },
   { id: 'igdb', label: 'IGDB', group: 'collection-lookups', needsKey: true, signupUrl: 'https://dev.twitch.tv/console/apps', mode: 'link', keyParts: ['Client ID', 'Client Secret'] },
+  { id: 'bluesky', label: 'Bluesky', group: 'social', needsKey: true, signupUrl: 'https://bsky.app/settings/app-passwords', mode: 'link', keyParts: ['Handle', 'App password'] },
 ];

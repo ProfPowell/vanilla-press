@@ -82,3 +82,14 @@ test('servicesView: a key in parts lists the parts, one label each', () => {
   assert.deepEqual(v.groups[0].services[0].key.parts, ['Client ID', 'Client Secret']);
   assert.equal(row('pexels').key.parts, undefined);
 });
+
+test('servicesView: Bluesky offers Check once a key is saved, and shows the handle in the clear', () => {
+  const state = (hasKey) => ({ groups: [{ id: 'social', label: 'Social posting', services: [
+    { id: 'bluesky', label: 'Bluesky', needsKey: true, hasKey, enabled: true, ready: hasKey, signupUrl: 'https://x.test/', keyParts: ['Handle', 'App password'] },
+  ] }] });
+  assert.equal(servicesView(state(false)).groups[0].services[0].key.check, false);
+  const key = servicesView(state(true)).groups[0].services[0].key;
+  assert.equal(key.check, true);
+  assert.deepEqual(key.plainParts, [0]);
+  assert.equal(row('pexels').key.check, undefined);
+});

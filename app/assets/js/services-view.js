@@ -25,6 +25,11 @@ export function serviceRow(s) {
     ? { label: `${s.label} ${s.keyName || 'API key'}`, hasKey: s.hasKey, placeholder: s.hasKey ? KEY_SAVED_PLACEHOLDER : '', canRemove: s.hasKey }
     : null;
   if (key && s.keyParts?.length) key.parts = [...s.keyParts];
+  // Bluesky: the handle is not secret (typed in the clear), and a saved key can be checked.
+  if (key && s.id === 'bluesky') {
+    key.plainParts = [0];
+    key.check = s.hasKey;
+  }
   return {
     id: s.id,
     label: s.label,

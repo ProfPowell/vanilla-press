@@ -45,19 +45,22 @@ function serviceCard(row) {
     const parts = row.key.parts || null;
     const buttons = [
       h('button', { type: 'submit', class: 'primary', 'data-control': 'save' }, 'Save key', hidden(` for ${row.label}`)),
+      row.key.check
+        ? h('button', { type: 'button', 'data-action': 'check', 'data-control': 'check' }, 'Check', hidden(` ${row.label} key`))
+        : null,
       row.key.canRemove
         ? h('button', { type: 'button', 'data-action': 'remove', 'data-control': 'remove' }, 'Remove key', hidden(` for ${row.label}`))
         : null,
     ];
-    const box = (id, name) => h('input', {
-      id, name, type: 'password', autocomplete: 'off', spellcheck: 'false',
+    const box = (id, name, plain = false) => h('input', {
+      id, name, type: plain ? 'text' : 'password', autocomplete: 'off', spellcheck: 'false',
       required: !parts, placeholder: row.key.placeholder, 'data-control': 'key',
     });
     const form = h('form', { class: 'service-key', 'data-id': row.id });
     if (parts) {
       parts.forEach((label, i) => {
         const inputId = `service-${row.id}-key-${i}`;
-        form.append(h('label', { for: inputId }, label), h('div', { class: 'row' }, box(inputId, `key${i}`)));
+        form.append(h('label', { for: inputId }, label), h('div', { class: 'row' }, box(inputId, `key${i}`, row.key.plainParts?.includes(i))));
       });
       form.append(h('div', { class: 'row' }, ...buttons));
     } else {
@@ -65,6 +68,7 @@ function serviceCard(row) {
       form.append(h('label', { for: inputId }, row.key.label), h('div', { class: 'row' }, box(inputId, 'key'), ...buttons));
     }
     children.push(form);
+    if (row.key.check) children.push(h('p', { class: 'service-check muted', role: 'status', 'data-check': row.id }));
   }
 
   const foot = h('div', { class: 'service-foot' });
@@ -158,6 +162,24 @@ groupsEl.addEventListener('submit', async (e) => {
 });
 
 groupsEl.addEventListener('click', async (e) => {
+  const checkButton = e.target.closest('button[data-action="check"]');
+  if (checkButton) {
+    const card = checkButton.closest('.service-card');
+    const out = card.querySelector('[data-check]');
+    if (card.hasAttribute('aria-busy')) return;
+    showError('');
+    out.textContent = 'Checking...';
+    const release = hold(card);
+    try {
+      const answer = await api(`/api/services/${encodeURIComponent(card.dataset.id)}/check`, { method: 'POST', body: {} });
+      out.textContent = answer.ok ? `Signed in as @${answer.handle}` : answer.error;
+    } catch (err) {
+      out.textContent = err.message;
+    }
+    release();
+    checkButton.focus();
+    return;
+  }
   const button = e.target.closest('button[data-action="remove"]');
   if (!button) return;
   const state = await save(button.closest('.service-card'), { key: null }, 'key');

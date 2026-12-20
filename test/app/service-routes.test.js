@@ -24,7 +24,7 @@ describe('service routes', () => {
     const res = await fetch(`${app.url}/api/services`);
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.deepEqual(data.groups.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups']);
+    assert.deepEqual(data.groups.map((g) => g.id), ['image-search', 'sound-video', 'ai', 'collection-lookups', 'social']);
     assert.equal(data.groups[0].services.find((s) => s.id === 'openverse').ready, true);
   });
 

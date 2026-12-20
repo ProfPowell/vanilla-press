@@ -41,8 +41,26 @@ export function blueskyCredentials(env = process.env) {
   const key = serviceKey('bluesky', env);
   if (!key) return null;
   const [handle = '', appPassword = ''] = key.split('\n').map((p) => p.trim());
-  const clean = handle.replace(/^@/, '').trim();
+  // Invisible bidi marks sneak in on a paste; handles are case-insensitive; a trailing dot is a typo.
+  const clean = handle.replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim()
+    .replace(/^@/, '').trim().replace(/\.+$/, '').toLowerCase();
   return clean && appPassword ? { handle: clean, appPassword } : null;
+}
+
+export const MARK_FIRST = 'Mark your Bluesky account to archive in Social settings first.';
+export const SAVE_ID_FIRST = "Save your Bluesky account's ID in Social settings first.";
+const DIFFERENT = 'your site archives a different Bluesky account.';
+
+/** Sign in with the saved key (no site check). Uses the stand-in addresses when env sets them. */
+export async function signInBluesky({ env = process.env, fetch = globalThis.fetch } = {}) {
+  const creds = blueskyCredentials(env);
+  if (!creds) throw new BlueskyError('Other', 'Add your Bluesky handle and app password first.');
+  return createBlueskyClient({
+    ...creds,
+    fetch,
+    ...(env.VP_BLUESKY_PLC_URL ? { plcUrl: env.VP_BLUESKY_PLC_URL } : {}),
+    ...(env.VP_BLUESKY_APPVIEW_URL ? { appViewUrl: env.VP_BLUESKY_APPVIEW_URL } : {}),
+  });
 }
 
 /**
@@ -51,19 +69,12 @@ export function blueskyCredentials(env = process.env) {
  * @throws {BlueskyError}
  */
 export async function openBlueskyClient({ env = process.env, siteDir, fetch = globalThis.fetch } = {}) {
-  const creds = blueskyCredentials(env);
-  if (!creds) throw new BlueskyError('Other', 'Add your Bluesky handle and app password first.');
-  if (!hasArchivedBluesky(siteDir)) {
-    throw new BlueskyError('Other', 'Mark your Bluesky account to archive in Social settings first.');
-  }
-  const client = await createBlueskyClient({
-    ...creds,
-    fetch,
-    ...(env.VP_BLUESKY_PLC_URL ? { plcUrl: env.VP_BLUESKY_PLC_URL } : {}),
-    ...(env.VP_BLUESKY_APPVIEW_URL ? { appViewUrl: env.VP_BLUESKY_APPVIEW_URL } : {}),
-  });
+  if (!blueskyCredentials(env)) throw new BlueskyError('Other', 'Add your Bluesky handle and app password first.');
+  if (!hasArchivedBluesky(siteDir)) throw new BlueskyError('Other', MARK_FIRST);
+  if (!archivedBlueskyDid(siteDir)) throw new BlueskyError('Other', SAVE_ID_FIRST);
+  const client = await signInBluesky({ env, fetch });
   if (client.did !== archivedBlueskyDid(siteDir)) {
-    throw new BlueskyError('Other', `This app password is for ${client.handle}, but your site archives a different Bluesky account.`);
+    throw new BlueskyError('Other', `This app password is for ${client.handle}, but ${DIFFERENT}`);
   }
   return client;
 }

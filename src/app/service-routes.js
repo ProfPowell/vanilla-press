@@ -13,8 +13,8 @@ import { SERVICES } from '../services/catalog.js';
 import { servicesState, updateService } from '../services/store.js';
 import { createImageSearch } from '../services/image-search.js';
 import { inspectFile } from '../media/inspect.js';
-import { listSites, getSite } from './registry.js';
-import { openBlueskyClient, blueskyMessage, hasArchivedBluesky } from '../bluesky/account.js';
+import { listSites } from './registry.js';
+import { signInBluesky, blueskyMessage, hasArchivedBluesky, archivedBlueskyDid, MARK_FIRST, SAVE_ID_FIRST } from '../bluesky/account.js';
 
 const PURPOSES = new Set(['picker', 'library']);
 const MAX_QUERY = 100;
@@ -55,16 +55,21 @@ export function mountServiceRoutes(router, {
     sendJson(res, 200, updateService(id, { key, enabled }, env));
   });
 
-  // Sign in with the saved Bluesky key and confirm it is the account the site archives.
-  // The answer is always 200 with { ok, handle } or { ok, error }; never the app password.
+  // Sign in once with the saved Bluesky key, then compare it with every registered site that
+  // archives a Bluesky account. Always 200: { ok, handle, sites } or { ok: false, error }.
+  // Never the app password.
   router.add('POST', '/api/services/bluesky/check', async (req, res) => {
-    const siteId = req.body && typeof req.body === 'object' ? req.body.siteId : undefined;
-    const sites = siteId ? [getSite(siteId, { env })].filter(Boolean) : listSites({ env });
-    const site = sites.find((s) => hasArchivedBluesky(s.path)) || sites[0];
-    if (!site) return sendJson(res, 200, { ok: false, error: 'Mark your Bluesky account to archive in Social settings first.' });
+    const archiving = listSites({ env }).filter((s) => hasArchivedBluesky(s.path));
+    if (!archiving.length) return sendJson(res, 200, { ok: false, error: MARK_FIRST });
     try {
-      const client = await openBlueskyClient({ env, siteDir: site.path, fetch });
-      sendJson(res, 200, { ok: true, handle: client.handle });
+      const client = await signInBluesky({ env, fetch });
+      const sites = archiving.map((s) => {
+        const did = archivedBlueskyDid(s.path);
+        if (!did) return { name: s.name, matches: false, note: `${s.name}: ${SAVE_ID_FIRST}` };
+        const matches = did === client.did;
+        return { name: s.name, matches, ...(matches ? {} : { note: `${s.name} archives a different Bluesky account.` }) };
+      });
+      sendJson(res, 200, { ok: true, handle: client.handle, sites });
     } catch (err) {
       sendJson(res, 200, { ok: false, error: blueskyMessage(err) });
     }

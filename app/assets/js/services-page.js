@@ -172,7 +172,9 @@ groupsEl.addEventListener('click', async (e) => {
     const release = hold(card);
     try {
       const answer = await api(`/api/services/${encodeURIComponent(card.dataset.id)}/check`, { method: 'POST', body: {} });
-      out.textContent = answer.ok ? `Signed in as @${answer.handle}` : answer.error;
+      out.textContent = answer.ok
+        ? [`Signed in as @${answer.handle}`, ...(answer.sites || []).filter((x) => !x.matches).map((x) => x.note)].join('. ')
+        : answer.error;
     } catch (err) {
       out.textContent = err.message;
     }

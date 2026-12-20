@@ -45,15 +45,40 @@ describe('bluesky service routes', () => {
   it('check signs in and shows the handle', async () => {
     social([{ service: 'bluesky', handle: 'me.test', did: DID, archive: true }]);
     await setKey(`@me.test\n${PASSWORD}`);
-    assert.deepEqual(await check(), { ok: true, handle: 'me.test' });
+    const text = await (await fetch(`${app.url}/api/services/bluesky/check`, { method: 'POST' })).text();
+    assert.equal(text.includes(PASSWORD), false);
+    assert.deepEqual(JSON.parse(text), { ok: true, handle: 'me.test', sites: [{ name: 'Site', matches: true }] });
+  });
+
+  it('check compares every site that archives Bluesky, and normalises the handle', async () => {
+    const other = join(root, 'other');
+    mkdirSync(join(other, 'config'), { recursive: true });
+    writeFileSync(join(other, 'package.json'), JSON.stringify({ dependencies: { 'cook-ssg': '*' } }));
+    writeFileSync(join(other, 'config', 'social.json'), JSON.stringify({ accounts: [{ service: 'bluesky', did: 'did:plc:zzz', archive: true }] }));
+    addSite({ path: other, name: 'Other' }, { env });
+    social([{ service: 'bluesky', did: DID, archive: true }]);
+    await setKey(`\u200E@Me.Test.\n${PASSWORD}`);
+    const answer = await check();
+    assert.equal(answer.ok, true);
+    assert.deepEqual(answer.sites.map((x) => [x.name, x.matches]), [['Site', true], ['Other', false]]);
+    assert.equal(answer.sites[1].note, 'Other archives a different Bluesky account.');
   });
 
   it('check refuses an account the site does not archive', async () => {
     social([{ service: 'bluesky', handle: 'other.test', did: 'did:plc:other', archive: true }]);
     await setKey(`me.test\n${PASSWORD}`);
     const answer = await check();
-    assert.equal(answer.ok, false);
-    assert.equal(answer.error, 'This app password is for me.test, but your site archives a different Bluesky account.');
+    assert.equal(answer.ok, true);
+    assert.equal(answer.sites[0].matches, false);
+    assert.equal(answer.sites[0].note, 'Site archives a different Bluesky account.');
+  });
+
+  it('check says so when no site archives a Bluesky account', async () => {
+    social([{ service: 'bluesky', did: DID }]);
+    const other = join(root, 'other');
+    writeFileSync(join(other, 'config', 'social.json'), '{}');
+    await setKey(`me.test\n${PASSWORD}`);
+    assert.equal((await check()).error, 'Mark your Bluesky account to archive in Social settings first.');
   });
 
   it('check reports a wrong app password', async () => {

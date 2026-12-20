@@ -57,6 +57,13 @@ describe('bluesky account', () => {
       { message: 'Mark your Bluesky account to archive in Social settings first.' });
   });
 
+  it('asks to save the account ID when the archived account has none', async () => {
+    social([{ service: 'bluesky', archive: true }]);
+    updateService('bluesky', { key: 'me.test\npw-1234' }, env);
+    await assert.rejects(openBlueskyClient({ env, siteDir, fetch: standin.fetch }),
+      { message: "Save your Bluesky account's ID in Social settings first." });
+  });
+
   it('maps errors to plain words', () => {
     assert.equal(blueskyMessage(new BlueskyError('AuthFailed', 'x')), "Bluesky didn't accept that app password.");
     assert.equal(blueskyMessage(new BlueskyError('Network', 'x')), "Couldn't reach Bluesky. Check your connection and try again.");

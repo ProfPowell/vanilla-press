@@ -16,6 +16,7 @@ import { newTid } from './tid.js';
  *   id: string, docId: string, kind: 'short'|'card'|'thread',
  *   status: 'reserved'|'sent'|'failed'|'dropped'|'deleted',
  *   posts: SharePost[], armed: boolean, error: string|null,
+ *   docRkey: string|null, docStatus: 'none'|'reserved'|'written'|'linked'|'failed'|'deleted',
  *   created: string, updated: string, sentAt: string|null, editedAt: string|null
  * }} Share
  */
@@ -37,11 +38,14 @@ function fromRow(row) {
     updated: row.updated,
     sentAt: row.sent_at,
     editedAt: row.edited_at,
+    docRkey: row.doc_rkey ?? null,
+    docStatus: row.doc_status || 'none',
   };
 }
 
 /**
- * Make a share, reserving a record key and uri for each post.
+ * Make a share, reserving a record key and uri for each post. A card or thread
+ * also reserves a key for its standard.site document record.
  * @param {import('better-sqlite3').Database} db
  * @param {{ docId: string, kind: 'short'|'card'|'thread', posts: PlannedPost[], did: string, armed?: boolean }} opts
  * @returns {Share}
@@ -53,9 +57,10 @@ export function createShare(db, { docId, kind, posts, did, armed = false }) {
     const rkey = newTid();
     return { ...p, rkey, uri: `at://${did}/${POST_COLLECTION}/${rkey}`, cid: null };
   });
-  db.prepare(`INSERT INTO bluesky_shares (id, doc_id, kind, status, posts, armed, error, created, updated, sent_at, edited_at)
-    VALUES (?, ?, ?, 'reserved', ?, ?, NULL, ?, ?, NULL, NULL)`)
-    .run(id, docId, kind, JSON.stringify(reserved), armed ? 1 : 0, now, now);
+  const long = kind === 'card' || kind === 'thread';
+  db.prepare(`INSERT INTO bluesky_shares (id, doc_id, kind, status, posts, armed, error, created, updated, sent_at, edited_at, doc_rkey, doc_status)
+    VALUES (?, ?, ?, 'reserved', ?, ?, NULL, ?, ?, NULL, NULL, ?, ?)`)
+    .run(id, docId, kind, JSON.stringify(reserved), armed ? 1 : 0, now, now, long ? newTid() : null, long ? 'reserved' : 'none');
   return getShare(db, id);
 }
 
@@ -79,13 +84,13 @@ export function pendingShares(db) {
   return db.prepare("SELECT * FROM bluesky_shares WHERE status IN ('reserved', 'failed') ORDER BY created, rowid").all().map(fromRow);
 }
 
-const COLUMNS = { status: 'status', posts: 'posts', armed: 'armed', error: 'error', sentAt: 'sent_at', editedAt: 'edited_at' };
+const COLUMNS = { status: 'status', posts: 'posts', armed: 'armed', error: 'error', sentAt: 'sent_at', editedAt: 'edited_at', docRkey: 'doc_rkey', docStatus: 'doc_status' };
 
 /**
  * Change a share. `updated` is set to now unless the patch gives it.
  * @param {import('better-sqlite3').Database} db
  * @param {string} id
- * @param {Partial<Pick<Share, 'status'|'posts'|'armed'|'error'|'sentAt'|'editedAt'|'updated'>>} patch
+ * @param {Partial<Pick<Share, 'status'|'posts'|'armed'|'error'|'sentAt'|'editedAt'|'docRkey'|'docStatus'|'updated'>>} patch
  * @returns {Share|null}
  */
 export function updateShare(db, id, patch) {

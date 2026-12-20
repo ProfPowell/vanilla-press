@@ -68,7 +68,41 @@ describe('bluesky shares', () => {
     db.exec('CREATE TABLE media (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, size INTEGER NOT NULL, alt TEXT, created TEXT NOT NULL)');
     migrate(db);
     const cols = db.prepare('PRAGMA table_info(bluesky_shares)').all().map((c) => c.name);
-    assert.deepEqual(cols, ['id', 'doc_id', 'kind', 'status', 'posts', 'armed', 'error', 'created', 'updated', 'sent_at', 'edited_at']);
+    assert.deepEqual(cols, ['id', 'doc_id', 'kind', 'status', 'posts', 'armed', 'error', 'created', 'updated', 'sent_at', 'edited_at', 'doc_rkey', 'doc_status']);
+    db.close();
+  });
+
+  it('a card share reserves a document key', () => {
+    const db = freshDb();
+    for (const kind of ['card', 'thread']) {
+      const share = createShare(db, { docId: 'doc1', kind, posts: [post('a')], did: DID });
+      assert.match(share.docRkey, /^[2-7a-z]{13}$/);
+      assert.equal(share.docStatus, 'reserved');
+      const u = updateShare(db, share.id, { docStatus: 'written', docRkey: 'abc' });
+      assert.equal(u.docStatus, 'written');
+      assert.equal(u.docRkey, 'abc');
+    }
+    db.close();
+  });
+
+  it('a short share reserves none', () => {
+    const db = freshDb();
+    const share = createShare(db, { docId: 'doc1', kind: 'short', posts: [post('a')], did: DID });
+    assert.equal(share.docRkey, null);
+    assert.equal(share.docStatus, 'none');
+    db.close();
+  });
+
+  it('migrate adds doc columns to an old database', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE bluesky_shares (id TEXT PRIMARY KEY, doc_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, posts TEXT NOT NULL,
+      armed INTEGER NOT NULL DEFAULT 0, error TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, sent_at TEXT, edited_at TEXT)`);
+    db.prepare("INSERT INTO bluesky_shares VALUES ('s1','d','card','sent','[]',0,NULL,'t','t',NULL,NULL)").run();
+    migrate(db);
+    migrate(db);
+    const share = getShare(db, 's1');
+    assert.equal(share.docRkey, null);
+    assert.equal(share.docStatus, 'none');
     db.close();
   });
 });

@@ -174,6 +174,21 @@ describe('Bluesky at Publish', () => {
     assert.equal(kept.error, 'The page was not live yet, so nothing was sent.');
   });
 
+  test('a card share lists its document and publication in the commit, and a later share reuses the publication', async () => {
+    const ws = await setup();
+    cardRunner(() => false);
+    await setPublished({ ws, db, docId: POST, publish: true, share: { kind: 'card', text: 'New post' }, deps: deps({ runner }) });
+    const [share] = sharesForDoc(db, POST);
+    const first = committed('HEAD', 'data/syndication.json');
+    assert.deepEqual(first.standard.documents, [{ page: '/posts/hello/', uri: `at://${DID}/site.standard.document/${share.docRkey}` }]);
+    assert.match(first.standard.publication, new RegExp(`^at://${DID}/site\\.standard\\.publication/`));
+    // A short note's share changes nothing about the publication.
+    await setPublished({ ws, db, docId: NOTE, publish: true, share: { kind: 'short' }, deps: deps() });
+    const second = committed('HEAD', 'data/syndication.json');
+    assert.equal(second.standard.publication, first.standard.publication);
+    assert.deepEqual(second.standard.documents, first.standard.documents);
+  });
+
   test('link card is sent once the page is live', async () => {
     const ws = await setup();
     const clock = cardRunner((n) => n >= 2);

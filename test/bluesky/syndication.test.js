@@ -1,9 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readSyndication, writeSyndication, entriesFor, rebuildEntries, SYNDICATION_PATH } from '../../src/bluesky/syndication.js';
+import { readSyndication, writeSyndication, entriesFor, rebuildEntries, SYNDICATION_PATH, readStandard, publicationUriFor, rebuildDocuments } from '../../src/bluesky/syndication.js';
 
 const DID = 'did:plc:testdid1234567890abcdef';
 const uri = (r) => `at://${DID}/app.bsky.feed.post/${r}`;
@@ -86,5 +86,88 @@ describe('bluesky syndication file', () => {
       { uri: uri('s1'), page: '/notes/s/', part: 1 },
       { uri: uri('h1'), page: '/posts/half/', part: 1 },
     ]);
+  });
+});
+
+const docUri = (r) => `at://${DID}/site.standard.document/${r}`;
+const pubUri = `at://${DID}/site.standard.publication/3kpubpubpubpu`;
+
+describe('standard.site syndication', () => {
+  const withDir = (fn) => {
+    const dir = mkdtempSync(join(tmpdir(), 'vp-synd-'));
+    try { fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+
+  it('publicationUriFor reuses the file\'s publication', () => {
+    withDir((dir) => {
+      writeSyndication(dir, [], { publication: pubUri, documents: [{ page: '/posts/a/', uri: docUri('a') }] });
+      assert.equal(publicationUriFor(dir, DID), pubUri);
+      assert.deepEqual(readStandard(dir), { publication: pubUri, documents: [{ page: '/posts/a/', uri: docUri('a') }] });
+    });
+  });
+
+  it('publicationUriFor picks a new one when the file has none', () => {
+    withDir((dir) => {
+      assert.deepEqual(readStandard(dir), { publication: null, documents: [] });
+      const a = publicationUriFor(dir, DID);
+      assert.match(a, new RegExp(`^at://${DID}/site\\.standard\\.publication/[2-7a-z]{13}$`));
+      assert.equal(existsSync(join(dir, SYNDICATION_PATH)), false);
+    });
+  });
+
+  const share = (o) => ({ docId: 'd1', kind: 'card', status: 'reserved', docRkey: 'k1', docStatus: 'reserved', ...o });
+  const pageOf = (published = true) => (id) => (id === 'gone' ? null : { page: `/posts/${id}/`, published });
+
+  it('rebuildDocuments lists a reserved card for a published public page', () => {
+    const other = { page: '/posts/else/', uri: docUri('else') };
+    const out = rebuildDocuments([other], [share({}), share({ docId: 'd2', docRkey: 'k2', kind: 'thread', status: 'sent', docStatus: 'linked' })], pageOf(), DID);
+    assert.deepEqual(out, [other, { page: '/posts/d1/', uri: docUri('k1') }, { page: '/posts/d2/', uri: docUri('k2') }]);
+  });
+
+  it('rebuildDocuments drops a dropped share and a non-public page', () => {
+    const cur = [{ page: '/posts/d1/', uri: docUri('k1') }, { page: '/posts/d2/', uri: docUri('k2') }, { page: '/posts/d3/', uri: docUri('k3') }, { page: '/posts/d4/', uri: docUri('k4') }];
+    const shares = [
+      share({ status: 'dropped' }),
+      share({ docId: 'd2', docRkey: 'k2' }),
+      share({ docId: 'd3', docRkey: 'k3', docStatus: 'deleted' }),
+      share({ docId: 'd4', docRkey: 'k4', kind: 'short', docStatus: 'none' }),
+    ];
+    assert.deepEqual(rebuildDocuments(cur, shares, pageOf(false), DID), []);
+    assert.deepEqual(rebuildDocuments([], [share({ docRkey: null, docStatus: 'none' })], pageOf(), DID), []);
+  });
+
+  it('recordSyndication writes standard with publication and documents, sorted', () => {
+    withDir((dir) => {
+      writeSyndication(dir, [], { publication: pubUri, documents: [{ page: '/posts/b/', uri: docUri('b') }, { page: '/posts/a/', uri: docUri('a') }] });
+      const raw = readFileSync(join(dir, SYNDICATION_PATH), 'utf8');
+      assert.ok(raw.endsWith('}\n'));
+      assert.deepEqual(JSON.parse(raw).standard, {
+        publication: pubUri,
+        documents: [{ page: '/posts/a/', uri: docUri('a') }, { page: '/posts/b/', uri: docUri('b') }],
+      });
+      // Nothing listed and no publication: no key. A publication already in the file stays.
+      writeSyndication(dir, [], { publication: null, documents: [] });
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, SYNDICATION_PATH), 'utf8')).standard, { publication: pubUri, documents: [] });
+    });
+    withDir((dir) => {
+      writeSyndication(dir, [], { publication: pubUri, documents: [] });
+      assert.equal(readStandard(dir).publication, pubUri);
+    });
+    withDir((dir) => {
+      writeSyndication(dir, [], { publication: null, documents: [] });
+      assert.equal('standard' in JSON.parse(readFileSync(join(dir, SYNDICATION_PATH), 'utf8')), false);
+    });
+  });
+
+  it('other keys in the file are kept', () => {
+    withDir((dir) => {
+      mkdirSync(join(dir, 'data'), { recursive: true });
+      writeFileSync(join(dir, SYNDICATION_PATH), `${JSON.stringify({ mastodon: [1], standard: { publication: pubUri, documents: [] } })}\n`);
+      writeSyndication(dir, [], { publication: 'at://other/x/y', documents: [{ page: '/p/', uri: docUri('p') }] });
+      const data = JSON.parse(readFileSync(join(dir, SYNDICATION_PATH), 'utf8'));
+      assert.deepEqual(data.mastodon, [1]);
+      assert.equal(data.standard.publication, pubUri);
+      assert.equal(data.standard.documents.length, 1);
+    });
   });
 });

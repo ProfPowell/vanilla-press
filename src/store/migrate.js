@@ -49,6 +49,7 @@ export function migrate(db) {
   const mediaAdded = addMissingColumns(db, 'media', {
     original_name: 'TEXT', width: 'INTEGER', height: 'INTEGER', edited_from: 'TEXT', source: 'TEXT', credit: 'TEXT', url: 'TEXT', access: "TEXT NOT NULL DEFAULT 'public'",
   });
+  addMissingColumns(db, 'bluesky_shares', { doc_rkey: 'TEXT', doc_status: "TEXT NOT NULL DEFAULT 'none'" });
   addMissingColumns(db, 'catalogs', { section: 'TEXT' });
   addMissingColumns(db, 'documents', { image: 'TEXT', theme: 'TEXT', theme_scope: 'TEXT', layout: 'TEXT', regions: 'TEXT', section: 'TEXT', access: "TEXT NOT NULL DEFAULT 'public'" });
   // Before these columns, uploads without alt text stored '' (M2): that means "never written".

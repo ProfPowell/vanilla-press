@@ -148,6 +148,8 @@ CREATE TABLE IF NOT EXISTS bluesky_shares (
   created   TEXT NOT NULL,
   updated   TEXT NOT NULL,
   sent_at   TEXT,
-  edited_at TEXT
+  edited_at TEXT,
+  doc_rkey  TEXT,                       -- reserved site.standard.document key (card/thread)
+  doc_status TEXT NOT NULL DEFAULT 'none'  -- 'none' | 'reserved' | 'written' | 'linked' | 'failed' | 'deleted'
 );
 CREATE INDEX IF NOT EXISTS idx_bluesky_shares_doc ON bluesky_shares(doc_id);

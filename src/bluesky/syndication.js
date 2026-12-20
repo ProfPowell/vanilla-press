@@ -1,6 +1,7 @@
 /**
  * The site's syndication file: which Bluesky posts belong to which page.
- * Shape: { "bluesky": [ { "uri", "page", "part" } ] }, sorted by page then part,
+ * Shape: { "bluesky": [ { "uri", "page", "part" } ],
+ * "standard": { "publication", "documents": [ { "page", "uri" } ] } }, sorted by page then part,
  * two-space JSON with a trailing newline. Other keys in the file are kept.
  *
  * @module bluesky/syndication
@@ -9,6 +10,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../sync/atomic-write.js';
+import { newTid } from './tid.js';
+import { PUBLICATION_COLLECTION, DOCUMENT_COLLECTION } from './standard.js';
 
 export const SYNDICATION_PATH = 'data/syndication.json';
 
@@ -33,18 +36,28 @@ export function readSyndication(siteDir) {
   return Array.isArray(data.bluesky) ? data.bluesky : [];
 }
 
+const byPageUri = (a, b) => (a.page < b.page ? -1 : a.page > b.page ? 1 : a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0);
 const byPagePart = (a, b) => (a.page < b.page ? -1 : a.page > b.page ? 1 : a.part - b.part || (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0));
 
 /**
  * Write the Bluesky entries, sorted and formatted.
  * @param {string} siteDir
  * @param {Entry[]} entries
+ * @param {{ publication?: string|null, documents: Array<{ page: string, uri: string }> }} [standard]
+ *   written as the `standard` key, but only when it lists a document or the file
+ *   already has a publication; a publication in the file is never removed or changed
  * @returns {boolean} true when the file changed
  */
-export function writeSyndication(siteDir, entries) {
+export function writeSyndication(siteDir, entries, standard) {
   const { raw, data } = readFile(siteDir);
   const bluesky = entries.map((e) => ({ uri: e.uri, page: e.page, part: e.part })).sort(byPagePart);
-  const text = `${JSON.stringify({ ...data, bluesky }, null, 2)}\n`;
+  const out = { ...data, bluesky };
+  if (standard) {
+    const documents = standard.documents.map((d) => ({ page: d.page, uri: d.uri })).sort(byPageUri);
+    const publication = (data.standard && data.standard.publication) || standard.publication || null;
+    if (documents.length || publication) out.standard = { ...(publication ? { publication } : {}), documents };
+  }
+  const text = `${JSON.stringify(out, null, 2)}\n`;
   if (text === raw) return false;
   writeFileAtomic(join(siteDir, SYNDICATION_PATH), text);
   return true;
@@ -93,6 +106,57 @@ export function rebuildEntries(current, shares, pageOf) {
       const page = (doc && doc.page) || pageWas.get(p.uri);
       if (page) out.push({ uri: p.uri, page, part: i + 1 });
     });
+  }
+  return out;
+}
+
+/**
+ * The standard.site part of the file.
+ * @param {string} siteDir
+ * @returns {{ publication: string|null, documents: Array<{ page: string, uri: string }> }}
+ */
+export function readStandard(siteDir) {
+  const { data } = readFile(siteDir);
+  const s = data.standard && typeof data.standard === 'object' ? data.standard : {};
+  return {
+    publication: typeof s.publication === 'string' && s.publication ? s.publication : null,
+    documents: Array.isArray(s.documents) ? s.documents : [],
+  };
+}
+
+/**
+ * The publication's at:// uri: the one in the file, else a new one (not written here).
+ * @param {string} siteDir
+ * @param {string} did
+ * @returns {string}
+ */
+export function publicationUriFor(siteDir, did) {
+  return readStandard(siteDir).publication || `at://${did}/${PUBLICATION_COLLECTION}/${newTid()}`;
+}
+
+/**
+ * The documents the file should hold, given every share VP keeps. Same rules as
+ * rebuildEntries: a card or thread share with a reserved document key (document
+ * status not none or deleted) is listed while its share is reserved, failed or
+ * sent and its page is published; a share that no longer qualifies loses its
+ * entry. Entries no share manages are kept.
+ * @param {Array<{ page: string, uri: string }>} current
+ * @param {Array<{ docId: string, kind: string, status: string, docRkey: string|null, docStatus: string }>} shares
+ * @param {(docId: string) => { page: string, published: boolean }|null} pageOf
+ * @param {string} did
+ * @returns {Array<{ page: string, uri: string }>}
+ */
+export function rebuildDocuments(current, shares, pageOf, did) {
+  const uriOf = (s) => `at://${did}/${DOCUMENT_COLLECTION}/${s.docRkey}`;
+  const managed = new Set(shares.filter((s) => s.docRkey).map(uriOf));
+  const out = current.filter((d) => !managed.has(d.uri));
+  const LIVE = new Set(['reserved', 'failed', 'sent']);
+  for (const s of shares) {
+    if (!s.docRkey || s.docStatus === 'none' || s.docStatus === 'deleted') continue;
+    if (s.kind !== 'card' && s.kind !== 'thread') continue;
+    if (!LIVE.has(s.status)) continue;
+    const doc = pageOf(s.docId);
+    if (doc && doc.published) out.push({ page: doc.page, uri: uriOf(s) });
   }
   return out;
 }

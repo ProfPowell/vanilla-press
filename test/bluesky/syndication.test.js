@@ -136,7 +136,7 @@ describe('standard.site syndication', () => {
     assert.deepEqual(rebuildDocuments([], [share({ docRkey: null, docStatus: 'none' })], pageOf(), DID), []);
   });
 
-  it('recordSyndication writes standard with publication and documents, sorted', () => {
+  it('writeSyndication writes standard with publication and documents, sorted', () => {
     withDir((dir) => {
       writeSyndication(dir, [], { publication: pubUri, documents: [{ page: '/posts/b/', uri: docUri('b') }, { page: '/posts/a/', uri: docUri('a') }] });
       const raw = readFileSync(join(dir, SYNDICATION_PATH), 'utf8');
@@ -157,6 +157,22 @@ describe('standard.site syndication', () => {
       writeSyndication(dir, [], { publication: null, documents: [] });
       assert.equal('standard' in JSON.parse(readFileSync(join(dir, SYNDICATION_PATH), 'utf8')), false);
     });
+  });
+
+  it('rebuildDocuments lists each document under its own share\'s did', () => {
+    const did2 = 'did:plc:otheraccount1234567890ab';
+    const mk = (d, r) => [{ uri: `at://${d}/app.bsky.feed.post/${r}`, cid: null }];
+    const shares = [
+      share({ docId: 'd1', docRkey: 'k1', posts: mk(DID, 'p1') }),
+      share({ docId: 'd2', docRkey: 'k2', posts: mk(did2, 'p2') }),
+    ];
+    const out = rebuildDocuments([], shares, pageOf(), 'did:plc:fallback');
+    assert.deepEqual(out, [
+      { page: '/posts/d1/', uri: docUri('k1') },
+      { page: '/posts/d2/', uri: `at://${did2}/site.standard.document/k2` },
+    ]);
+    // The same shares again: nothing is duplicated.
+    assert.deepEqual(rebuildDocuments(out, shares, pageOf(), 'did:plc:fallback'), out);
   });
 
   it('other keys in the file are kept', () => {

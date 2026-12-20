@@ -36,6 +36,7 @@ export function readSyndication(siteDir) {
   return Array.isArray(data.bluesky) ? data.bluesky : [];
 }
 
+const LIVE = new Set(['reserved', 'failed', 'sent']);
 const byPageUri = (a, b) => (a.page < b.page ? -1 : a.page > b.page ? 1 : a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0);
 const byPagePart = (a, b) => (a.page < b.page ? -1 : a.page > b.page ? 1 : a.part - b.part || (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0));
 
@@ -96,7 +97,6 @@ export function rebuildEntries(current, shares, pageOf) {
   const managed = new Set(shares.flatMap((s) => s.posts.map((p) => p.uri).filter(Boolean)));
   const out = current.filter((e) => !managed.has(e.uri));
   const pageWas = new Map(current.map((e) => [e.uri, e.page]));
-  const LIVE = new Set(['reserved', 'failed', 'sent']);
   for (const s of shares) {
     if (s.status === 'deleted') continue;
     const doc = pageOf(s.docId);
@@ -135,28 +135,57 @@ export function publicationUriFor(siteDir, did) {
 }
 
 /**
- * The documents the file should hold, given every share VP keeps. Same rules as
- * rebuildEntries: a card or thread share with a reserved document key (document
- * status not none or deleted) is listed while its share is reserved, failed or
- * sent and its page is published; a share that no longer qualifies loses its
- * entry. Entries no share manages are kept.
- * @param {Array<{ page: string, uri: string }>} current
- * @param {Array<{ docId: string, kind: string, status: string, docRkey: string|null, docStatus: string }>} shares
- * @param {(docId: string) => { page: string, published: boolean }|null} pageOf
- * @param {string} did
- * @returns {Array<{ page: string, uri: string }>}
+ * The account a share lives in: the did in its post uris (its document record
+ * is in the same repo as its posts).
+ * @param {{ posts?: Array<{ uri: string|null }> }} share
+ * @returns {string|null}
  */
-export function rebuildDocuments(current, shares, pageOf, did) {
-  const uriOf = (s) => `at://${did}/${DOCUMENT_COLLECTION}/${s.docRkey}`;
-  const managed = new Set(shares.filter((s) => s.docRkey).map(uriOf));
-  const out = current.filter((d) => !managed.has(d.uri));
-  const LIVE = new Set(['reserved', 'failed', 'sent']);
-  for (const s of shares) {
-    if (!s.docRkey || s.docStatus === 'none' || s.docStatus === 'deleted') continue;
-    if (s.kind !== 'card' && s.kind !== 'thread') continue;
-    if (!LIVE.has(s.status)) continue;
-    const doc = pageOf(s.docId);
-    if (doc && doc.published) out.push({ page: doc.page, uri: uriOf(s) });
+export function shareDid(share) {
+  for (const p of share.posts || []) {
+    const m = p.uri && /^at:\/\/([^/]+)\//.exec(p.uri);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
+ * The shares whose document is listed, in order, with the document's uri.
+ * Same rules as rebuildEntries: a card or thread share with a reserved document
+ * key (document status not none or deleted) is listed while its share is
+ * reserved, failed or sent and its page is published. `did` is used only for a
+ * share whose posts carry none.
+ * @returns {Array<{ share: object, page: string, uri: string }>}
+ */
+export function listedDocuments(shares, pageOf, did = null) {
+  const out = [];
+  for (const share of shares) {
+    if (!share.docRkey || share.docStatus === 'none' || share.docStatus === 'deleted') continue;
+    if (share.kind !== 'card' && share.kind !== 'thread') continue;
+    if (!LIVE.has(share.status)) continue;
+    const d = shareDid(share) || did;
+    const doc = pageOf(share.docId);
+    if (d && doc && doc.published) out.push({ share, page: doc.page, uri: `at://${d}/${DOCUMENT_COLLECTION}/${share.docRkey}` });
   }
   return out;
+}
+
+/**
+ * The documents the file should hold, given every share VP keeps. A share that
+ * no longer qualifies loses its entry. Entries no share manages are kept.
+ * @param {Array<{ page: string, uri: string }>} current
+ * @param {Array<object>} shares
+ * @param {(docId: string) => { page: string, published: boolean }|null} pageOf
+ * @param {string|null} [did] fallback for a share whose posts carry no uri
+ * @returns {Array<{ page: string, uri: string }>}
+ */
+export function rebuildDocuments(current, shares, pageOf, did = null) {
+  const managed = new Set();
+  for (const s of shares) {
+    const d = shareDid(s) || did;
+    if (s.docRkey && d) managed.add(`at://${d}/${DOCUMENT_COLLECTION}/${s.docRkey}`);
+  }
+  return [
+    ...current.filter((d) => !managed.has(d.uri)),
+    ...listedDocuments(shares, pageOf, did).map(({ page, uri }) => ({ page, uri })),
+  ];
 }

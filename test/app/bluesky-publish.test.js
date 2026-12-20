@@ -12,7 +12,7 @@ import { getDocument, saveDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
 import { sharesForDoc, getShare, createShare, updateShare } from '../../src/bluesky/shares.js';
 import { sendShare } from '../../src/bluesky/sender.js';
-import { unpublishStep } from '../../src/app/publish-bluesky.js';
+import { unpublishStep, recordSyndication } from '../../src/app/publish-bluesky.js';
 import { createShareRunner } from '../../src/bluesky/runner.js';
 import { createBlueskyClient } from '../../src/bluesky/client.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
@@ -187,6 +187,40 @@ describe('Bluesky at Publish', () => {
     const second = committed('HEAD', 'data/syndication.json');
     assert.equal(second.standard.publication, first.standard.publication);
     assert.deepEqual(second.standard.documents, first.standard.documents);
+  });
+
+  test('a second card share lists a second document under the same publication', async () => {
+    const ws = await setup();
+    cardRunner(() => false);
+    await setPublished({ ws, db, docId: POST, publish: true, share: { kind: 'card', text: 'New post' }, deps: deps({ runner }) });
+    const first = committed('HEAD', 'data/syndication.json');
+    const other = saveDocument(db, {
+      id: 'doc_post0002', meta: { title: 'Again', slug: 'again', collection: 'posts', status: 'draft', created: '2026-12-19T13:00:00.000Z', description: 'Another' },
+      blocks: [para('Another long article.')],
+    });
+    syncDocument(ws, other, { collectionsConfig: {} });
+    await setPublished({ ws, db, docId: 'doc_post0002', publish: true, share: { kind: 'card', text: 'Again' }, deps: deps({ runner }) });
+    const second = committed('HEAD', 'data/syndication.json');
+    assert.equal(second.standard.publication, first.standard.publication);
+    assert.deepEqual(second.standard.documents.map((d) => d.page), ['/posts/again/', '/posts/hello/']);
+  });
+
+  test('recordSyndication sorts documents and mints the publication under the newest listed share\'s did', async () => {
+    const ws = await setup();
+    const did2 = 'did:plc:otheraccount1234567890ab';
+    for (const [id, slug] of [[POST, 'hello'], ['doc_post0002', 'again']]) {
+      const cur = getDocument(db, id) || saveDocument(db, { id, meta: { title: slug, slug, collection: 'posts', status: 'draft', created: '2026-12-19T13:00:00.000Z' }, blocks: [para('x')] });
+      saveDocument(db, { ...cur, meta: { ...cur.meta, status: 'published' } });
+    }
+    const a = createShare(db, { docId: POST, kind: 'card', posts: [{ text: 'a', images: [], card: null }], did: DID });
+    const b = createShare(db, { docId: 'doc_post0002', kind: 'thread', posts: [{ text: 'b', images: [], card: null }], did: did2 });
+    assert.equal(recordSyndication(ws, db, {}), true);
+    const std = JSON.parse(readFileSync(join(fx.site, 'data/syndication.json'), 'utf8')).standard;
+    assert.deepEqual(std.documents, [
+      { page: '/posts/again/', uri: `at://${did2}/site.standard.document/${b.docRkey}` },
+      { page: '/posts/hello/', uri: `at://${DID}/site.standard.document/${a.docRkey}` },
+    ]);
+    assert.match(std.publication, new RegExp(`^at://${did2}/site\\.standard\\.publication/`));
   });
 
   test('link card is sent once the page is live', async () => {

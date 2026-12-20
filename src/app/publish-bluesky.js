@@ -22,7 +22,7 @@ import { newTid } from '../bluesky/tid.js';
 import { blueskyMessage } from '../bluesky/account.js';
 import {
   SYNDICATION_PATH, readSyndication, writeSyndication, rebuildEntries,
-  readStandard, publicationUriFor, rebuildDocuments,
+  readStandard, publicationUriFor, rebuildDocuments, listedDocuments, shareDid,
 } from '../bluesky/syndication.js';
 
 export const SHARE_KINDS = new Set(['none', 'short', 'card', 'thread']);
@@ -236,20 +236,10 @@ export function recordSyndication(ws, db, collectionsConfig = {}) {
   };
   const entries = rebuildEntries(current, shares, pageOf);
   if (!entries.length && !existsSync(join(ws.siteDir, SYNDICATION_PATH))) return false;
-  const did = didOf(shares);
   const std = readStandard(ws.siteDir);
-  const documents = did ? rebuildDocuments(std.documents, shares, pageOf, did) : std.documents;
-  const publication = documents.length ? publicationUriFor(ws.siteDir, did) : std.publication;
+  const documents = rebuildDocuments(std.documents, shares, pageOf);
+  // A new publication goes in the newest listed share's account.
+  const newest = listedDocuments(shares, pageOf).pop();
+  const publication = documents.length && newest ? publicationUriFor(ws.siteDir, shareDid(newest.share)) : std.publication;
   return writeSyndication(ws.siteDir, entries, { publication, documents });
-}
-
-/** The account's did, from any reserved post uri (at://<did>/app.bsky.feed.post/<rkey>). */
-function didOf(shares) {
-  for (const s of shares) {
-    for (const p of s.posts) {
-      const m = p.uri && /^at:\/\/([^/]+)\//.exec(p.uri);
-      if (m) return m[1];
-    }
-  }
-  return null;
 }

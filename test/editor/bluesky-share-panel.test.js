@@ -159,8 +159,8 @@ describe('Bluesky refusals by action', () => {
   });
 
   it('an Update that Bluesky refused says so on a status line', () => {
-    assert.equal(mod.updateRefusedLine('Down.'), "Updated on your site. Bluesky didn't take the edit: Down.");
-    assert.equal(mod.updateRefusedLine('Down'), "Updated on your site. Bluesky didn't take the edit: Down.");
+    assert.equal(mod.updateRefusedLine('Down.'), "Not updated. Bluesky didn't take the edit: Down.");
+    assert.equal(mod.updateRefusedLine('Down'), "Not updated. Bluesky didn't take the edit: Down.");
   });
 
   it('an Unpublish that could not delete everything says so', () => {

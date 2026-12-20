@@ -197,4 +197,4 @@ export function asksPublishAnyway({ action, err, share }) {
 }
 
 /** The status line when an Update went on the site but Bluesky refused the edit. */
-export const updateRefusedLine = (message) => `Updated on your site. Bluesky didn't take the edit: ${String(message || 'it could not be sent').replace(/\.+$/, '')}.`;
+export const updateRefusedLine = (message) => `Not updated. Bluesky didn't take the edit: ${String(message || 'it could not be sent').replace(/\.+$/, '')}.`;

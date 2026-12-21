@@ -84,6 +84,9 @@ async function createOrFind(client, collection, rkey, record) {
   }
 }
 
+/** The error a sent share carries until its document is linked to its post. */
+export const NOT_LINKED = 'Article record not linked yet';
+
 /** Shares that get a standard.site document. */
 const ARTICLE_KINDS = new Set(['card', 'thread']);
 
@@ -152,21 +155,35 @@ async function writeUnlinked(share, client, ctx) {
   }
 }
 
-/** After the posts: the document as written, now with the ref to the card or first post. */
+/** Bluesky refused a putRecord because the record changed since it was read. */
+const isSwapMismatch = (e) => e instanceof BlueskyError && /^InvalidSwap\b/.test(e.message);
+
+/**
+ * After the posts: the document as written, now with the ref to the card or
+ * first post. The put is swapped against the version just read, so a change
+ * made elsewhere meanwhile is read again (once) and kept, not overwritten.
+ */
 async function linkDocument(share, client, ctx, postRef) {
-  const found = await client.getRecord({ collection: DOCUMENT_COLLECTION, rkey: share.docRkey });
-  let record;
-  if (found) {
-    const ref = found.value.bskyPostRef;
-    if (ref && ref.uri === postRef.uri && ref.cid === postRef.cid) return;
-    record = { ...found.value, bskyPostRef: postRef };
-  } else {
-    // Gone since it was written: write it again whole.
-    checkArticle(ctx.article);
-    const publication = publicationOf(ctx.article.siteDir, client.did);
-    record = await buildDocument({ ...ctx, client, publicationUri: publication.uri, postRef });
+  for (let attempt = 0; ; attempt += 1) {
+    const found = await client.getRecord({ collection: DOCUMENT_COLLECTION, rkey: share.docRkey });
+    let record;
+    if (found) {
+      const ref = found.value.bskyPostRef;
+      if (ref && ref.uri === postRef.uri && ref.cid === postRef.cid) return;
+      record = { ...found.value, bskyPostRef: postRef };
+    } else {
+      // Gone since it was written: write it again whole.
+      checkArticle(ctx.article);
+      const publication = publicationOf(ctx.article.siteDir, client.did);
+      record = await buildDocument({ ...ctx, client, publicationUri: publication.uri, postRef });
+    }
+    try {
+      await client.putRecord({ collection: DOCUMENT_COLLECTION, rkey: share.docRkey, record, ...(found ? { swapRecord: found.cid } : {}) });
+      return;
+    } catch (e) {
+      if (attempt > 0 || !isSwapMismatch(e)) throw e;
+    }
   }
-  await client.putRecord({ collection: DOCUMENT_COLLECTION, rkey: share.docRkey, record });
 }
 
 /**
@@ -296,13 +313,18 @@ async function send({ db, share: given, client, readMedia, fitImage = fitForBlue
     return updateShare(db, share.id, { posts, status: 'failed', error: (e && e.message) || String(e), updated: now().toISOString() });
   }
   const at = now().toISOString();
-  const sent = updateShare(db, share.id, { posts, status: 'sent', error: null, sentAt: share.sentAt || at, updated: at });
-  if (!hasArticle || docStatus === 'linked') return sent;
+  const linking = hasArticle && docStatus !== 'linked';
+  // Saved as missing until the link is made, so a crash from here on still lists it for Retry.
+  const sent = updateShare(db, share.id, {
+    posts, status: 'sent', error: linking ? NOT_LINKED : null, sentAt: share.sentAt || at, updated: at,
+    ...(linking ? { docStatus: 'failed' } : {}),
+  });
+  if (!linking) return sent;
   // The posts are out: a failure from here on is the article record's alone.
   try {
     await linkDocument(share, client, ctx, { uri: posts[0].uri, cid: posts[0].cid });
   } catch (e) {
     return updateShare(db, share.id, { docStatus: 'failed', error: (e && e.message) || String(e), updated: now().toISOString() });
   }
-  return updateShare(db, share.id, { docStatus: 'linked', updated: now().toISOString() });
+  return updateShare(db, share.id, { docStatus: 'linked', error: null, updated: now().toISOString() });
 }

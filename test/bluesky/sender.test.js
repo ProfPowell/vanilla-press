@@ -420,6 +420,59 @@ describe('bluesky sender: standard.site records', () => {
     assert.equal(standin.records.get(docUri(share)).bskyPostRef, undefined);
   });
 
+  it('a crash before the link leaves the share sent with its article record missing', async () => {
+    const client = await setup();
+    const share = cardShare();
+    let atLink = null;
+    const realPut = client.putRecord;
+    client.putRecord = async (a) => {
+      if (a.collection === 'site.standard.document') {
+        atLink = getShare(db, share.id); // what a crash right now would leave saved
+        throw new Error('VP quit');
+      }
+      return realPut(a);
+    };
+    await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(atLink.status, 'sent');
+    assert.ok(atLink.posts[0].cid);
+    assert.equal(atLink.docStatus, 'failed');
+    assert.equal(atLink.error, 'Article record not linked yet');
+    // Retry from that saved state links it.
+    client.putRecord = realPut;
+    const done = await writeArticle({ db, share: atLink, client, deps: { readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() } });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    assert.equal(done.error, null);
+    assert.deepEqual(standin.records.get(docUri(share)).bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+  });
+
+  it('the link keeps a change made to the document since it was read', async () => {
+    const client = await setup();
+    const share = cardShare();
+    const realGet = client.getRecord;
+    let docReads = 0;
+    client.getRecord = async (a) => {
+      const found = await realGet(a);
+      if (a.collection === 'site.standard.document' && found) {
+        docReads += 1;
+        // Edited elsewhere just after the link step read it.
+        if (docReads === 1) await client.putRecord({ collection: a.collection, rkey: a.rkey, record: { ...found.value, title: 'Edited elsewhere' } });
+      }
+      return found;
+    };
+    const done = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    const links = standin.calls.filter((c) => c.path.endsWith('putRecord') && c.body.collection === 'site.standard.document' && c.body.record.bskyPostRef);
+    assert.equal(links.length, 2);
+    assert.ok(links[0].body.swapRecord);
+    assert.equal(links[0].status, 400);
+    assert.equal(links[1].status, 200);
+    const doc = standin.records.get(docUri(share));
+    assert.equal(doc.title, 'Edited elsewhere');
+    assert.deepEqual(doc.bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+  });
+
   it('sending again after a crash makes no duplicates', async () => {
     const client = await setup();
     const share = cardShare();

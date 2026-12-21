@@ -47,6 +47,9 @@ describe('bluesky shares', () => {
     assert.equal(got.error, 'Bluesky took too long');
     assert.equal(getShare(db, b.id).sentAt, '2026-12-19T00:00:00.000Z');
     assert.equal(getShare(db, 'nope'), null);
+    // A sent share whose article record is missing is pending too (Retry).
+    updateShare(db, b.id, { docStatus: 'failed', error: 'Article record not linked yet' });
+    assert.deepEqual(pendingShares(db).map((s) => s.id).sort(), [a.id, b.id, c.id].sort());
     db.close();
   });
 

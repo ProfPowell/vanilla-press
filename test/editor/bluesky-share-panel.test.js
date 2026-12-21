@@ -142,6 +142,9 @@ describe('prompts and status lines', () => {
     assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: sentCard }), false);
     assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: [{ kind: 'card', status: 'reserved' }], shareable: false }), false);
     assert.equal(mod.asksDeleteOnUpdate({ meta: NOTE, shares: [{ kind: 'short', status: 'sent' }], shareable: false }), false);
+    // Its record was deleted already (kept on Bluesky at an earlier Update): asked once, not again.
+    assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: [{ kind: 'card', status: 'sent', docStatus: 'deleted' }], shareable: false }), false);
+    assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: [{ kind: 'card', status: 'sent', docStatus: 'linked' }], shareable: false }), true);
     // The same box as Unpublish, ticked: delete is the default.
     const { ask, box } = mod.updateDeleteAsk('Hello');
     assert.equal(ask.heading, 'Update "Hello"?');

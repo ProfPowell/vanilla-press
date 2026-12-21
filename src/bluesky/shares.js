@@ -79,9 +79,14 @@ export function allShares(db) {
   return db.prepare('SELECT * FROM bluesky_shares ORDER BY created, rowid').all().map(fromRow);
 }
 
-/** Shares not sent yet: reserved or failed. @returns {Share[]} */
+/**
+ * Shares not sent yet (reserved or failed), and sent ones whose article record
+ * is missing (document status `failed`). @returns {Share[]}
+ */
 export function pendingShares(db) {
-  return db.prepare("SELECT * FROM bluesky_shares WHERE status IN ('reserved', 'failed') ORDER BY created, rowid").all().map(fromRow);
+  return db.prepare(`SELECT * FROM bluesky_shares
+    WHERE status IN ('reserved', 'failed') OR (status = 'sent' AND doc_status = 'failed')
+    ORDER BY created, rowid`).all().map(fromRow);
 }
 
 const COLUMNS = { status: 'status', posts: 'posts', armed: 'armed', error: 'error', sentAt: 'sent_at', editedAt: 'edited_at', docRkey: 'doc_rkey', docStatus: 'doc_status' };

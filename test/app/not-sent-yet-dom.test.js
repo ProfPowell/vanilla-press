@@ -97,6 +97,30 @@ describe('Not sent yet', () => {
     assert.equal($('not-sent').querySelectorAll('li').length, 3);
   });
 
+  it('a sent share missing its article record says so, with Retry only', async () => {
+    shares = [{ id: 's4', docId: 'd_s4', kind: 'card', status: 'sent', docStatus: 'failed', error: 'Bluesky was down', title: 'Hello' }];
+    await list.refresh();
+    const [only] = $('not-sent').querySelectorAll('li');
+    assert.match(text(only), /Article record missing/);
+    assert.match(text(only), /Bluesky was down/);
+    assert.deepEqual([...only.querySelectorAll('button')].map(text), ['Retry']);
+    calls = [];
+    shares = [];
+    click(only.querySelector('button'));
+    await settle();
+    assert.deepEqual(calls, ['POST /s4/retry-article', 'GET /pending']);
+    assert.equal($('not-sent').hidden, true);
+  });
+
+  it('a failed Retry shows why next to that row', async () => {
+    shares = [{ id: 's4', docId: 'd_s4', kind: 'card', status: 'sent', docStatus: 'failed', error: 'x', title: 'Hello' }];
+    await list.refresh();
+    responders['POST /s4/retry-article'] = () => Response.json({ error: 'bluesky', message: 'Still down', share: {} }, { status: 409 });
+    click($('not-sent').querySelector('button'));
+    await settle();
+    assert.match(text($('not-sent').querySelector('li')), /Still down/);
+  });
+
   it('a refused Drop shows its error', async () => {
     responders['POST /s2/drop'] = () => Response.json({ error: 'This was sent to Bluesky already.' }, { status: 409 });
     click($('not-sent').querySelectorAll('li')[1].querySelectorAll('button')[1]);

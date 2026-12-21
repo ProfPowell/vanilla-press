@@ -212,7 +212,9 @@ export async function writeArticle({ db, share: given, client, deps }) {
   const { article, readMedia, fitImage = fitForBluesky, now = () => new Date(), updated = false } = deps;
   const share = getShare(db, given.id);
   if (!share) throw new Error('There is no such share.');
-  if (!ARTICLE_KINDS.has(share.kind) || !share.docRkey || share.docStatus === 'none' || share.docStatus === 'deleted') {
+  // A sent share's record deleted while its post was not public is written again.
+  const deleted = share.docStatus === 'deleted' && share.status !== 'sent';
+  if (!ARTICLE_KINDS.has(share.kind) || !share.docRkey || share.docStatus === 'none' || deleted) {
     throw new Error('This share has no article record.');
   }
   const first = share.posts[0];

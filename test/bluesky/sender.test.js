@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { migrate } from '../../src/store/migrate.js';
-import { createShare, getShare } from '../../src/bluesky/shares.js';
+import { createShare, getShare, updateShare } from '../../src/bluesky/shares.js';
 import { sendShare, writeArticle } from '../../src/bluesky/sender.js';
 import { fitForBluesky } from '../../src/bluesky/images.js';
 import { createBlueskyClient } from '../../src/bluesky/client.js';
@@ -505,6 +505,19 @@ describe('bluesky sender: standard.site records', () => {
     assert.deepEqual(later.filter(touchesPosts), []);
     assert.deepEqual(later.filter((c) => /createRecord|deleteRecord/.test(c.path)), []);
     assert.deepEqual(standin.records.get(docUri(share)).bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+  });
+
+  it('writeArticle writes again the record of a sent share whose record was deleted, and no other', async () => {
+    const client = await setup();
+    const share = cardShare();
+    const sent = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    await client.deleteRecord({ collection: 'site.standard.document', rkey: sent.docRkey });
+    const gone = updateShare(db, sent.id, { docStatus: 'deleted' });
+    const done = await writeArticle({ db, share: gone, client, deps: { readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() } });
+    assert.equal(done.docStatus, 'linked');
+    assert.deepEqual(standin.records.get(docUri(share)).bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+    const dropped = updateShare(db, sent.id, { status: 'dropped', docStatus: 'deleted' });
+    await assert.rejects(writeArticle({ db, share: dropped, client, deps: { readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() } }), /no article record/);
   });
 
   it('cover image over 1 MB that won\'t fit is left out', async () => {

@@ -573,7 +573,7 @@ describe('Article records after the first share', () => {
   test('the sweep never touches a public post', async () => {
     const ws = await setup();
     const share = await shareCard(ws);
-    const res = await sweepDocuments({ db, ws, bsky: { openClient }, collectionsConfig: {} });
+    const res = await sweepDocuments({ db, ws, bsky: { openClient } });
     assert.deepEqual(res, { deleted: 0 });
     assert.equal(calls('deleteRecord').length, 0);
     assert.ok(standin.records.get(docUri(share)));
@@ -598,9 +598,48 @@ describe('Article records after the first share', () => {
     assert.ok(warned.some((w) => /article record/i.test(w)));
     assert.equal(getShare(db, share.id).docStatus, 'linked');
     assert.ok(standin.records.get(docUri(share)));
-    const again = await sweepDocuments({ db, ws, bsky: { openClient }, collectionsConfig: {} });
+    const again = await sweepDocuments({ db, ws, bsky: { openClient } });
     assert.deepEqual(again, { deleted: 1 });
     assert.equal(getShare(db, share.id).docStatus, 'deleted');
+  });
+
+  test('a post made friends-only and then public again gets its record back on Update', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    editPost(ws, { access: 'friends' });
+    await setPublished({ ws, db, docId: POST, publish: true, update: true, deleteBluesky: false, deps: deps({ runner }) });
+    assert.equal(getShare(db, share.id).status, 'sent');
+    assert.equal(getShare(db, share.id).docStatus, 'deleted');
+    assert.equal(standin.records.get(docUri(share)), undefined);
+    editPost(ws, { access: 'public' });
+    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    assert.equal(res.status, 'pushed');
+    const record = standin.records.get(docUri(share));
+    assert.ok(record);
+    assert.deepEqual(record.bskyPostRef, { uri: share.posts[0].uri, cid: share.posts[0].cid });
+    assert.equal(getShare(db, share.id).docStatus, 'linked');
+    assert.deepEqual(listed(), [{ page: '/posts/hello/', uri: docUri(share) }]);
+  });
+
+  test("the sweep leaves a share made for another account alone, with a warning", async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    const other = 'did:plc:someoneelse0000000000000';
+    updateShare(db, share.id, { posts: share.posts.map((p) => ({ ...p, uri: p.uri.replace(DID, other) })) });
+    editPost(ws, { access: 'friends' });
+    const warned = [];
+    const warn = console.warn;
+    console.warn = (...args) => warned.push(args.join(' '));
+    let res;
+    try {
+      res = await sweepDocuments({ db, ws, bsky: { openClient } });
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(res, { deleted: 0 });
+    assert.equal(docCalls('deleteRecord').length, 0);
+    assert.equal(getShare(db, share.id).docStatus, 'linked');
+    assert.ok(warned.some((w) => w.includes(other)), warned.join('\n'));
   });
 
   test('refreshArticle leaves a share with no record alone', async () => {

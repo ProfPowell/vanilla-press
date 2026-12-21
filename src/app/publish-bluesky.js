@@ -222,7 +222,8 @@ const HAS_RECORD = new Set(['written', 'linked', 'failed']);
  * Update or Re-Publish of a shared post: write its article record from the
  * post as it is now, with `updatedAt`. A record that is there (`written`,
  * `linked`) is put again whole; a sent share whose record is missing
- * (`failed`) gets it written (writeArticle), so Update also retries it.
+ * (`failed`, or `deleted` while the post was not public) gets it written
+ * (writeArticle), so Update also retries it.
  * Anything else is left alone. Never throws: a failure warns, and a record
  * that was there keeps its status (it is there, only not current).
  * @param {{
@@ -237,7 +238,8 @@ const HAS_RECORD = new Set(['written', 'linked', 'failed']);
 export async function refreshArticle({ db, share: given, doc, bsky, deps }) {
   const share = getShare(db, given.id) || given;
   const present = share.docStatus === 'written' || share.docStatus === 'linked';
-  const missing = share.docStatus === 'failed' && share.status === 'sent';
+  // Missing: never linked, or deleted while the post was not public (it is public again now).
+  const missing = (share.docStatus === 'failed' || share.docStatus === 'deleted') && share.status === 'sent';
   if (!share.docRkey || (!present && !missing) || (doc && doc.id !== share.docId)) return share;
   if (sendInFlight(share.id)) return share; // the send writes the record itself
   let after;
@@ -258,8 +260,10 @@ export async function refreshArticle({ db, share: given, doc, bsky, deps }) {
  * post is gone or no longer public (its own access or its section's), or whose
  * share was deleted or dropped. A post that is only unpublished keeps its
  * record while its share stands (Unpublish without delete). Deleted records
- * get document status `deleted`, so the syndication file drops them. Never
- * throws: a failure warns and leaves the status, so the next sweep tries again.
+ * get document status `deleted`, so the syndication file drops them. A share
+ * made for another Bluesky account than the one signed in is left (with a
+ * warning): its record is not in this account. Never throws: a failure warns
+ * and leaves the status, so the next sweep tries again.
  * @param {{
  *   db: import('better-sqlite3').Database,
  *   ws: import('../workspace/workspace.js').Workspace,
@@ -284,6 +288,11 @@ export async function sweepDocuments({ db, ws, bsky }) {
     return { deleted };
   }
   for (const s of gone) {
+    const did = shareDid(s);
+    if (did && did !== client.did) {
+      console.warn(`The article record of a share made for ${did} was not deleted: signed in to Bluesky as ${client.did}.`);
+      continue;
+    }
     try {
       if (sendInFlight(s.id)) continue; // a send running now: next time
       await client.deleteRecord({ collection: DOCUMENT_COLLECTION, rkey: s.docRkey });

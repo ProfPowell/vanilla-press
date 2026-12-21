@@ -102,13 +102,15 @@ export function deleteChoice() {
  * Whether Update asks about the post's link card or thread on Bluesky: a long
  * post with one sent that is no longer public. `shareable` is the server's
  * answer (it counts the section's level); without it, `meta.access` decides.
- * @param {{ meta: Object, shares: Array<{ kind: string, status: string }>, shareable?: boolean }} o
+ * A share whose article record was deleted already (the post stopped being
+ * public before, and its posts were kept) is not asked about again.
+ * @param {{ meta: Object, shares: Array<{ kind: string, status: string, docStatus?: string }>, shareable?: boolean }} o
  * @returns {boolean}
  */
 export function asksDeleteOnUpdate({ meta, shares, shareable }) {
   const open = typeof shareable === 'boolean' ? shareable : !meta?.access || meta.access === 'public';
   if (open || isShortPost(meta)) return false;
-  return (shares || []).some((s) => (s.kind === 'card' || s.kind === 'thread') && s.status === 'sent');
+  return (shares || []).some((s) => (s.kind === 'card' || s.kind === 'thread') && s.status === 'sent' && s.docStatus !== 'deleted');
 }
 
 /**

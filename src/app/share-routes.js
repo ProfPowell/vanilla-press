@@ -1,6 +1,7 @@
 /**
- * A site's Bluesky shares: what is not sent yet (Send, Drop) and a preview of
- * what a post would look like on Bluesky.
+ * A site's Bluesky shares: what is not sent yet (Send, Drop), a sent post
+ * whose article record is missing (Retry), and a preview of what a post would
+ * look like on Bluesky.
  *
  * @module app/share-routes
  */
@@ -19,7 +20,7 @@ import { mediaFileOf } from '../media/usage.js';
 import { ACCEPTED } from '../media/types.js';
 import { GitNotConnectedError } from '../git/git.js';
 import { getShare, pendingShares, sharesForDoc, updateShare } from '../bluesky/shares.js';
-import { sendShare } from '../bluesky/sender.js';
+import { sendShare, sendInFlight, writeArticle } from '../bluesky/sender.js';
 import { shortPostPlan, linkCardPlan, articleThreadPlan } from '../bluesky/compose.js';
 import { graphemeCount, findFacets } from '../bluesky/text.js';
 import { blueskyMessage } from '../bluesky/account.js';
@@ -51,7 +52,9 @@ export const NO_THUMB_WARNING = "The card's image can't be sent, so the card wil
 const MENTION_WARNING = (handle) => `@${handle} isn't a Bluesky account, so it will go out as plain text.`;
 const NO_OMISSIONS = Object.freeze({ code: 0, table: 0, embed: 0 });
 
-const summary = (s) => ({ id: s.id, docId: s.docId, kind: s.kind, status: s.status, error: s.error });
+const summary = (s) => ({ id: s.id, docId: s.docId, kind: s.kind, status: s.status, docStatus: s.docStatus, error: s.error });
+/** Sent, but its standard.site article record is not on Bluesky (Retry writes it). */
+const articleMissing = (s) => s.status === 'sent' && s.docStatus === 'failed';
 const titleOf = (doc) => (doc ? doc.meta.title || doc.meta.slug : '');
 
 /**
@@ -67,7 +70,7 @@ const titleOf = (doc) => (doc ? doc.meta.title || doc.meta.slug : '');
  * }} ctx
  */
 export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, bluesky, liveTarget }) {
-  // Not sent yet: reserved or failed, and not waiting for the live page.
+  // Not sent yet: reserved or failed, and not waiting for the live page; and sent ones missing their article record.
   router.add('GET', `${prefix}/shares/pending`, (req, res) => {
     const shares = pendingShares(db).filter((s) => !s.armed)
       .map((s) => ({ ...summary(s), title: titleOf(getDocument(db, s.docId)) }));
@@ -79,6 +82,30 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     if (!getDocument(db, req.params.id)) return sendJson(res, 404, { error: 'Document not found' });
     sendJson(res, 200, { shares: sharesForDoc(db, req.params.id).map(summary) });
   });
+
+  /**
+   * Commit `paths` (those that changed; nothing when none did) and push, as
+   * Publish does. Takes the backup and write locks. `prepare` runs first, inside
+   * them, and may name more paths to commit.
+   * @param {{ paths: readonly string[], message: string, prepare: (st: Object) => Promise<string[]|void>|string[]|void }} o
+   * @returns {Promise<'saved'|'pushed'>}
+   */
+  function commitSite({ prepare, paths, message }) {
+    return backup.exclusive(() => writes(async () => {
+      const st = await git.gitStatus(ws.siteDir);
+      const extra = await prepare(st);
+      if (!st.isRepo) return 'saved';
+      await git.commitPaths(ws.siteDir, [...paths, ...(extra || [])], message);
+      if (!st.hasRemote || !st.hasUpstream) return 'saved';
+      try {
+        await git.push(ws.siteDir, { yieldUntracked: [...THEME_PATHS], resolveConflicts: themeConflictResolver(ws) });
+      } catch (err) {
+        if (err instanceof GitNotConnectedError) return 'saved';
+        throw err;
+      }
+      return 'pushed';
+    }));
+  }
 
   /** The share and its published, public document, or an answer saying why not. */
   function sendable(id) {
@@ -115,9 +142,8 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     share = updateShare(db, share.id, { armed: false });
     if (share.status !== 'sent') return sendJson(res, 409, { error: 'bluesky', message: share.error, shareId: share.id });
     try {
-      const status = await backup.exclusive(() => writes(async () => {
-        const collectionsConfig = getCollectionsConfig(db);
-        const st = await git.gitStatus(ws.siteDir);
+      const collectionsConfig = getCollectionsConfig(db);
+      const status = await commitSite({ paths: SYNDICATION_PATHS, message: `Record Bluesky post for ${titleOf(doc)}`, prepare: async (st) => {
         // VP quit after the send at Publish, before its commit: the page never went live, so it
         // goes with the record (written as Publish writes it). A page already live is left as it
         // is: an edit saved since waits for Update.
@@ -127,18 +153,8 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
           && (!(await git.hasHead(ws.siteDir)) || (await git.readHead(ws.siteDir, html)) === null);
         if (neverLive) syncDocument(ws, current, { mediaAlt: mediaAltLookup(db), collectionsConfig });
         recordSyndication(ws, db, collectionsConfig);
-        if (!st.isRepo) return 'saved';
-        const pages = neverLive ? await postPages(ws, doc.id, html, { git, collectionsConfig }) : [];
-        await git.commitPaths(ws.siteDir, [...SYNDICATION_PATHS, ...pages], `Record Bluesky post for ${titleOf(doc)}`);
-        if (!st.hasRemote || !st.hasUpstream) return 'saved';
-        try {
-          await git.push(ws.siteDir, { yieldUntracked: [...THEME_PATHS], resolveConflicts: themeConflictResolver(ws) });
-        } catch (err) {
-          if (err instanceof GitNotConnectedError) return 'saved';
-          throw err;
-        }
-        return 'pushed';
-      }));
+        return neverLive ? postPages(ws, doc.id, html, { git, collectionsConfig }) : [];
+      } });
       sendJson(res, 200, { share: summary(share), status });
     } catch (err) {
       // The post is on Bluesky; only recording it failed. The next commit VP makes records it.
@@ -146,10 +162,14 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     }
   });
 
-  // Drop: never send it; its entries leave data/syndication.json on the next commit VP makes.
-  router.add('POST', `${prefix}/shares/:id/drop`, (req, res) => {
+  // Drop: never send it. Its entries (posts and article record) leave data/syndication.json,
+  // which is committed and pushed, so no page keeps a tag to a record that won't exist.
+  router.add('POST', `${prefix}/shares/:id/drop`, async (req, res) => {
     const share = getShare(db, req.params.id);
     if (!share) return sendJson(res, 404, { error: 'There is no such share.' });
+    if (articleMissing(share)) {
+      return sendJson(res, 409, { error: 'The post is on Bluesky already; only its article record is missing. Retry it, or unpublish the post to delete it.' });
+    }
     if (share.status === 'sent' || share.status === 'deleted') {
       return sendJson(res, 409, { error: 'This was sent to Bluesky already. Unpublish the post to delete it there.' });
     }
@@ -159,7 +179,40 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
       return sendJson(res, 409, { error: `Part ${onBluesky + 1} is on Bluesky already. Send the rest, or unpublish the post to delete it.` });
     }
     bluesky.runner.cancel(share.id);
-    sendJson(res, 200, { share: summary(updateShare(db, share.id, { status: 'dropped', armed: false })) });
+    const dropped = updateShare(db, share.id, { status: 'dropped', armed: false });
+    const doc = getDocument(db, share.docId);
+    try {
+      const status = await commitSite({
+        paths: SYNDICATION_PATHS,
+        message: `Bluesky: drop share for ${titleOf(doc) || share.docId}`,
+        prepare: () => { recordSyndication(ws, db, getCollectionsConfig(db)); },
+      });
+      sendJson(res, 200, { share: summary(dropped), status });
+    } catch (err) {
+      // The drop stands; only recording it failed. The next commit VP makes records it.
+      sendJson(res, 502, { error: err.message, share: summary(dropped) });
+    }
+  });
+
+  // Retry a sent post's missing article record: writes the record only, never a post.
+  router.add('POST', `${prefix}/shares/:id/retry-article`, async (req, res) => {
+    let share = getShare(db, req.params.id);
+    if (!share) return sendJson(res, 404, { error: 'There is no such share.' });
+    if (!articleMissing(share)) return sendJson(res, 409, { error: 'This share has no missing article record.' });
+    if (sendInFlight(share.id)) return sendJson(res, 409, { error: 'It is being sent now: its article record is written with it.' });
+    const doc = getDocument(db, share.docId);
+    if (!doc || doc.meta.status !== 'published') return sendJson(res, 409, { error: 'Publish the post first, then retry its article record.' });
+    if (documentAccess(ws.siteDir, doc.meta) !== 'public') return sendJson(res, 400, { error: ONLY_PUBLIC });
+    try {
+      const article = await shareArticle(ws.siteDir, doc, getCollectionsConfig(db));
+      if (!article) throw new Error("VP couldn't read the site's details (siteUrl in config/data.js).");
+      const client = await bluesky.openClient();
+      share = await writeArticle({ db, share, client, deps: { article, readMedia: bluesky.readMedia } });
+    } catch (err) {
+      share = updateShare(db, share.id, { error: blueskyMessage(err) });
+    }
+    if (share.docStatus === 'failed') return sendJson(res, 409, { error: 'bluesky', message: share.error, share: summary(share) });
+    sendJson(res, 200, { share: summary(share) });
   });
 
   // What the post would look like on Bluesky. Writes nothing. `blocks` (optional) are the text on

@@ -17,6 +17,7 @@ const PASSWORD = 'abcd-efgh-ijkl-mnop';
 const NOTE = 'doc_note0001';
 const POST = 'doc_post0001';
 const SLUG = 'n-20261219-120000';
+const DOC_COLLECTION = 'site.standard.document';
 const para = (text) => ({ type: 'paragraph', children: [{ type: 'text', value: text }] });
 const quiet = { start() {}, stop: async () => {}, stopAll: async () => {} };
 
@@ -175,21 +176,112 @@ describe('share routes', () => {
     assert.equal(posts()[0].embed.$type, 'app.bsky.embed.external');
   });
 
-  test('drop keeps the share from going out and its entries leave on the next commit', async () => {
+  test('drop removes the document listing and commits data/syndication.json', async () => {
     const env = await makeSite();
     await start(env);
     await signIn();
     const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
     const shareId = res.data.share.id;
-    assert.equal(JSON.parse(git(fx.site, 'show', 'HEAD:data/syndication.json')).bluesky.length, 1);
+    const before = JSON.parse(git(fx.site, 'show', 'HEAD:data/syndication.json'));
+    assert.equal(before.bluesky.length, 1);
+    assert.equal(before.standard.documents.length, 1);
     const dropped = await api(site(`/shares/${shareId}/drop`), { method: 'POST' });
-    assert.equal(dropped.status, 200);
+    assert.equal(dropped.status, 200, JSON.stringify(dropped.data));
     assert.equal(dropped.data.share.status, 'dropped');
+    assert.equal(dropped.data.status, 'pushed');
+    assert.equal(git(fx.remote, 'log', '-1', '--format=%s', 'main'), 'Bluesky: drop share for Hello');
+    assert.deepEqual(git(fx.remote, 'show', '--name-only', '--format=', 'main').split('\n'), ['data/syndication.json']);
+    const after = JSON.parse(git(fx.site, 'show', 'HEAD:data/syndication.json'));
+    assert.deepEqual(after.bluesky, []);
+    assert.deepEqual(after.standard.documents, []);
     await clock.advance(600_000);
     assert.equal(posts().length, 0);
-    const update = await api(site(`/documents/${POST}/update`), { method: 'POST', body: {} });
-    assert.equal(update.status, 200, JSON.stringify(update.data));
-    assert.deepEqual(JSON.parse(git(fx.site, 'show', 'HEAD:data/syndication.json')).bluesky, []);
+    // Nothing changed since: a second drop commits nothing.
+    const head = git(fx.site, 'rev-parse', 'HEAD');
+    const again = await api(site(`/shares/${shareId}/drop`), { method: 'POST' });
+    assert.equal(again.status, 200, JSON.stringify(again.data));
+    assert.equal(git(fx.site, 'rev-parse', 'HEAD'), head);
+  });
+
+  test('a drop whose commit fails still stands, and says why', async () => {
+    const env = await makeSite();
+    await start(env);
+    await signIn();
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    write(fx.site, '.git/index.lock', ''); // git can't commit while this is here
+    const dropped = await api(site(`/shares/${shareId}/drop`), { method: 'POST' });
+    assert.equal(dropped.status, 502, JSON.stringify(dropped.data));
+    assert.ok(dropped.data.error);
+    assert.equal(dropped.data.share.status, 'dropped');
+    assert.equal(withDb((db) => getShare(db, shareId)).status, 'dropped');
+  });
+
+  test('a sent share with a failed article is listed as "Article record missing"', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    standin.failNext('putRecord', { when: (b) => b.collection === DOC_COLLECTION });
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    await clock.advance(10_000);
+    await until(() => withDb((db) => getShare(db, shareId)).status === 'sent');
+    await until(() => withDb((db) => getShare(db, shareId)).docStatus === 'failed' && withDb((db) => getShare(db, shareId)).error !== 'Article record not linked yet');
+    const pending = await api(site('/shares/pending'));
+    assert.deepEqual(pending.data.shares.map((s) => [s.id, s.title, s.kind, s.status, s.docStatus]), [[shareId, 'Hello', 'card', 'sent', 'failed']]);
+    assert.ok(pending.data.shares[0].error);
+  });
+
+  test('retry-article writes only the record and clears it from the list', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    standin.failNext('putRecord', { when: (b) => b.collection === DOC_COLLECTION });
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    await clock.advance(10_000);
+    await until(() => { const s = withDb((db) => getShare(db, shareId)); return s.status === 'sent' && s.docStatus === 'failed' && s.error !== 'Article record not linked yet'; });
+    const share = withDb((db) => getShare(db, shareId));
+    assert.equal(share.docStatus, 'failed');
+    const postWrites = () => standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.repo.createRecord') && c.body?.collection === 'app.bsky.feed.post').length;
+    const sentPosts = postWrites();
+
+    // A failed retry keeps it listed, with the new error.
+    standin.failNext('putRecord', { when: (b) => b.collection === DOC_COLLECTION });
+    const failed = await api(site(`/shares/${shareId}/retry-article`), { method: 'POST' });
+    assert.equal(failed.status, 409, JSON.stringify(failed.data));
+    assert.equal(failed.data.error, 'bluesky');
+    assert.ok(failed.data.message);
+    assert.equal((await api(site('/shares/pending'))).data.shares.length, 1);
+
+    const retried = await api(site(`/shares/${shareId}/retry-article`), { method: 'POST' });
+    assert.equal(retried.status, 200, JSON.stringify(retried.data));
+    assert.equal(retried.data.share.status, 'sent');
+    assert.equal(retried.data.share.docStatus, 'linked');
+    const record = standin.records.get(`at://${DID}/${DOC_COLLECTION}/${share.docRkey}`);
+    assert.deepEqual(record.bskyPostRef, { uri: share.posts[0].uri, cid: share.posts[0].cid });
+    assert.equal(posts().length, 1);
+    assert.equal(postWrites(), sentPosts);
+    assert.equal((await api(site('/shares/pending'))).data.shares.length, 0);
+
+    // Only a missing article can be retried.
+    const again = await api(site(`/shares/${shareId}/retry-article`), { method: 'POST' });
+    assert.equal(again.status, 409, JSON.stringify(again.data));
+    assert.equal((await api(site('/shares/nope/retry-article'), { method: 'POST' })).status, 404);
+  });
+
+  test('drop of a share that is only missing its article is refused', async () => {
+    const env = await makeSite();
+    const shareId = withDb((db) => {
+      const made = createShare(db, { docId: POST, kind: 'card', did: DID, posts: [{ text: 'One', images: [], card: null }] });
+      const sent = made.posts.map((p) => ({ ...p, cid: 'bafyreisent' }));
+      return updateShare(db, made.id, { status: 'sent', posts: sent, docStatus: 'failed', error: 'Bluesky was down.' }).id;
+    });
+    await start(env);
+    const res = await api(site(`/shares/${shareId}/drop`), { method: 'POST' });
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.deepEqual(res.data, { error: 'The post is on Bluesky already; only its article record is missing. Retry it, or unpublish the post to delete it.' });
+    assert.equal(withDb((db) => getShare(db, shareId)).status, 'sent');
   });
 
   test('preview shows each post with its count, and warns about unknown mentions', async () => {

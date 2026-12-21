@@ -1,7 +1,8 @@
 /**
  * The site page's "Not sent yet" list: Bluesky posts that were kept, not sent
  * (the send failed, or the owner chose "Publish anyway"). Each row can be sent
- * now or dropped. Hidden when there are none.
+ * now or dropped. A post that went out but whose article record is missing
+ * shows as "Article record missing" with Retry. Hidden when there are none.
  *
  * @module not-sent-yet
  */
@@ -28,10 +29,12 @@ export function initNotSentYet({ siteId, root }) {
     ul.replaceChildren(...shares.map((s) => {
       const failure = errors.get(s.id) || s.error || '';
       const note = h('p', { class: 'not-sent-error', role: 'status' }, failure);
-      const send = h('button', { type: 'button' }, 'Send');
-      const drop = h('button', { type: 'button' }, 'Drop');
+      const missing = s.status === 'sent' && s.docStatus === 'failed';
+      const buttons = missing
+        ? [['retry-article', h('button', { type: 'button' }, 'Retry')]]
+        : [['send', h('button', { type: 'button' }, 'Send')], ['drop', h('button', { type: 'button' }, 'Drop')]];
       const act = (verb) => async () => {
-        send.disabled = drop.disabled = true;
+        for (const [, b] of buttons) b.disabled = true;
         try {
           await api(`${base}/${encodeURIComponent(s.id)}/${verb}`, { method: 'POST' });
           errors.delete(s.id);
@@ -40,14 +43,13 @@ export function initNotSentYet({ siteId, root }) {
         }
         await refresh();
       };
-      send.addEventListener('click', act('send'));
-      drop.addEventListener('click', act('drop'));
+      for (const [verb, b] of buttons) b.addEventListener('click', act(verb));
       return h('li', { 'data-share': s.id },
         h('span', { class: 'not-sent-main' },
           h('span', { class: 'post-title' }, s.title || ''),
-          h('span', { class: 'post-path' }, KINDS[s.kind] || s.kind),
+          h('span', { class: 'post-path' }, missing ? 'Article record missing' : KINDS[s.kind] || s.kind),
           note),
-        h('span', { class: 'actions' }, send, drop));
+        h('span', { class: 'actions' }, ...buttons.map(([, b]) => b)));
     }));
   }
 

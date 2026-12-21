@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   siteFromSearch, apiBase, displayMediaUrl, storedMediaUrl, backupOutcome, publishFailure,
   keepPollingBackup, createLiveTracker, saveStateText, primaryAction, moreMenuItems, confirmText, savePill, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
-  saveErrorMessage,
+  saveErrorMessage, takeOverAsk, withTakeOver, TAKE_OVER_DECLINED,
 } from '../../editor/assets/js/site-context.js';
 
 describe('editor site context', () => {
@@ -249,5 +249,45 @@ describe('restrictedDoneText', () => {
   });
   it('an unknown level reads as private', () => {
     assert.equal(restrictedDoneText('publish', 'Friends'), 'Published as private (not checked live)');
+  });
+});
+
+describe('take over (a page Vanilla Press did not make at the address)', () => {
+  const TEXT = "There's already a page at /about/ that Vanilla Press didn't make. Replace it with this one?";
+  const refusal = () => Object.assign(new Error(TEXT), { status: 409, data: { code: 'take-over', url: '/about/', error: TEXT } });
+
+  it('takeOverAsk: the exact confirm text and a Replace button; null for any other error', () => {
+    assert.deepEqual(takeOverAsk(refusal()), { heading: 'Replace the page at /about/?', body: TEXT, confirm: 'Replace', url: '/about/' });
+    assert.equal(takeOverAsk(Object.assign(new Error('x'), { status: 409, data: { accessWarnings: [] } })), null);
+    assert.equal(takeOverAsk(Object.assign(new Error('x'), { status: 400, data: { code: 'take-over' } })), null);
+    assert.equal(takeOverAsk(null), null);
+  });
+
+  it('Publish refused: asks the exact text; Replace sends it again with takeOver: true', async () => {
+    const sent = [];
+    const asked = [];
+    const result = await withTakeOver(async (extra) => {
+      sent.push(extra);
+      if (!extra.takeOver) throw refusal();
+      return { status: 'pushed', url: '/about/' };
+    }, async (q) => { asked.push(q); return true; });
+    assert.deepEqual(result, { status: 'pushed', url: '/about/' });
+    assert.deepEqual(sent, [{}, { takeOver: true }]);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].body, TEXT);
+  });
+
+  it('Cancel: sent once, nothing more (the draft stays unpublished)', async () => {
+    const sent = [];
+    const result = await withTakeOver(async (extra) => { sent.push(extra); throw refusal(); }, async () => false);
+    assert.equal(result, TAKE_OVER_DECLINED);
+    assert.deepEqual(sent, [{}]);
+  });
+
+  it('any other error is thrown as it was, without asking', async () => {
+    let asked = false;
+    const err = Object.assign(new Error('Build failed'), { status: 502, data: {} });
+    await assert.rejects(withTakeOver(async () => { throw err; }, async () => { asked = true; return true; }), err);
+    assert.equal(asked, false);
   });
 });

@@ -24,6 +24,7 @@ const GLOBALS = ['document', 'window', 'HTMLElement', 'customElements', 'CustomE
 const saved = {};
 let getCurrentMeta, resetCurrentMeta;
 let layouts;
+let sections = [];
 // linkedom's select.value is read-only; give it the browser's setter (select the matching option)
 {
   const proto = Object.getPrototypeOf(win.document.createElement('select'));
@@ -43,6 +44,7 @@ before(async () => {
       if (layouts instanceof Error) throw layouts;
       return Response.json(layouts);
     }
+    if (String(url).includes('/sections')) return Response.json({ sections });
     return Response.json({ value: '{}' });
   };
   ({ getCurrentMeta, resetCurrentMeta } = await import('../../editor/assets/js/meta-state.js'));
@@ -147,5 +149,87 @@ describe('meta-panel setEditable', () => {
     panel.render();
     assert.equal(panel.querySelector('#meta-slug').closest('[inert]') != null, true);
     panel.setEditable(true);
+  });
+});
+
+describe('meta-panel for a page: Address, Section and the layout note', () => {
+  const PAGES = {
+    supported: true, message: '',
+    layouts: [
+      { name: 'page', label: 'Page', abstract: false, usable: true, slots: [], showsContent: true },
+      { name: 'cards', label: 'Cards', abstract: false, usable: true, slots: [], showsContent: false },
+    ],
+  };
+  const NOTE = "This layout doesn't show the page's text.";
+  const label = (panel) => panel.querySelector('label[for="meta-slug"]').textContent;
+  const prefix = (panel) => panel.querySelector('[data-url-prefix]').textContent;
+  const sectionField = (panel) => panel.querySelector('#meta-section').closest('.field');
+  const contentNote = (panel) => panel.querySelector('[data-layout-content-note]');
+  const input = (el, value) => { el.value = value; el.dispatchEvent(new win.Event('input', { bubbles: true })); };
+
+  it('a page shows Address with a / prefix (no /pages/), and the Section select', async () => {
+    sections = [{ id: 'art', label: 'Art', access: 'friends' }];
+    const panel = await mount({ collection: 'pages', slug: 'art/sketches' }, PAGES);
+    sections = [];
+    assert.equal(label(panel), 'Address');
+    assert.equal(prefix(panel), '/');
+    assert.equal(panel.querySelector('#meta-slug').value, 'art/sketches');
+    assert.equal(sectionField(panel).hidden, false);
+    assert.deepEqual([...panel.querySelectorAll('#meta-section option')].map((o) => o.textContent), ['From the address (Art)', 'Art']);
+    // Art is friends-only: the page is too, without a section field
+    assert.equal(panel.querySelector('#meta-access').value, 'friends');
+  });
+
+  it('a post keeps URL, its collection prefix and no Section select', async () => {
+    const panel = await mount({ collection: 'posts', slug: 'hello' }, PAGES);
+    assert.equal(label(panel), 'URL');
+    assert.equal(prefix(panel), '/posts/');
+    assert.equal(sectionField(panel).hidden, true);
+    assert.equal(panel.querySelector('#meta-slug').readOnly, false);
+    assert.equal(contentNote(panel).hidden, true);
+  });
+
+  it('the home page shows / read-only', async () => {
+    const panel = await mount({ collection: 'pages', slug: 'index' }, PAGES);
+    const slug = panel.querySelector('#meta-slug');
+    assert.equal(slug.value, '');
+    assert.equal(slug.readOnly, true);
+    assert.equal(prefix(panel), '/');
+  });
+
+  it('an address with folders is saved; one the rules refuse is not, and the hint says why', async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about' }, PAGES);
+    const slug = panel.querySelector('#meta-slug');
+    input(slug, '/about/me/');
+    assert.equal(getCurrentMeta().slug, 'about/me');
+    input(slug, 'About Me');
+    assert.equal(getCurrentMeta().slug, 'about/me');
+    const hint = panel.querySelector('[data-address-hint]');
+    assert.equal(hint.textContent, 'Use lowercase letters, digits, - . _ and / between folders.');
+    assert.equal(hint.hidden, false);
+  });
+
+  it('picking a section sets meta.section', async () => {
+    sections = [{ id: 'art', label: 'Art', access: 'friends' }];
+    const panel = await mount({ collection: 'pages', slug: 'about' }, PAGES);
+    sections = [];
+    const select = panel.querySelector('#meta-section');
+    select.value = 'art';
+    select.dispatchEvent(new win.Event('change', { bubbles: true }));
+    assert.equal(getCurrentMeta().section, 'art');
+    assert.equal(panel.querySelector('#meta-access').value, 'friends');
+  });
+
+  it("picking a layout without ${content} shows the note; picking one with it hides it", async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about', layout: 'page' }, PAGES);
+    assert.equal(contentNote(panel).hidden, true);
+    const select = panel.querySelector('#meta-layout');
+    select.value = 'cards';
+    select.dispatchEvent(new win.Event('change', { bubbles: true }));
+    assert.equal(contentNote(panel).textContent, NOTE);
+    assert.equal(contentNote(panel).hidden, false);
+    select.value = 'page';
+    select.dispatchEvent(new win.Event('change', { bubbles: true }));
+    assert.equal(contentNote(panel).hidden, true);
   });
 });

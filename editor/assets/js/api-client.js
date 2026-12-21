@@ -18,9 +18,10 @@ const APP_BASE = '/api';
 let workspacePromise = null;
 
 /** The JSON body of publish, update and unpublish: only what the caller set. */
-function publishBody({ confirmAccessWarnings, share, deleteBluesky } = {}) {
+function publishBody({ confirmAccessWarnings, share, deleteBluesky, takeOver } = {}) {
   const body = {
     ...(confirmAccessWarnings ? { confirmAccessWarnings: true } : {}),
+    ...(takeOver === true ? { takeOver: true } : {}),
     ...(share ? { share } : {}),
     ...(typeof deleteBluesky === 'boolean' ? { deleteBluesky } : {}),
   };
@@ -29,8 +30,9 @@ function publishBody({ confirmAccessWarnings, share, deleteBluesky } = {}) {
 
 /**
  * The editor's open document for uploads and web-image copies: () => { id, access,
- * section } (set by the editor; null elsewhere, e.g. the media library: public).
- * @type {(() => { id?: string, access?: string, section?: string })|null}
+ * section, collection, slug } (set by the editor; null elsewhere, e.g. the media
+ * library: public). A page's collection and address give its section before its first save.
+ * @type {(() => { id?: string, access?: string, section?: string, collection?: string, slug?: string })|null}
  */
 let documentContext = null;
 
@@ -165,7 +167,7 @@ export const api = {
   /**
    * Uploads and web-image copies made from now on belong to this document (the
    * server gives them its level: its own or its section's, whichever is higher).
-   * @param {(() => { id?: string, access?: string, section?: string })|null} fn
+   * @param {(() => { id?: string, access?: string, section?: string, collection?: string, slug?: string })|null} fn
    */
   setDocumentContext(fn) {
     documentContext = typeof fn === 'function' ? fn : null;
@@ -196,6 +198,8 @@ export const api = {
       ...(doc.id ? { document: doc.id } : {}),
       ...(doc.access != null ? { documentAccess: doc.access } : {}),
       ...(doc.section != null ? { documentSection: doc.section } : {}),
+      ...(doc.collection ? { documentCollection: doc.collection } : {}),
+      ...(doc.slug ? { documentSlug: doc.slug } : {}),
     } : {};
     return request('/media/import', { method: 'POST', body: { source, id, alt, ...from } });
   },
@@ -288,7 +292,8 @@ export const api = {
 
   /**
    * Publish: build, commit and push. { status: 'pushed'|'saved', url }; errors carry `data` (log, files).
-   * `options.share` is `{ kind: 'short'|'card'|'thread', text?, later? }` for Bluesky.
+   * `options.share` is `{ kind: 'short'|'card'|'thread', text?, later? }` for Bluesky;
+   * `options.takeOver: true` replaces a page Vanilla Press didn't make at the address (after a 409 `take-over`).
    */
   publishDocument(id, options = {}) {
     return request(`/documents/${encodeURIComponent(id)}/publish`, { method: 'POST', ...publishBody(options) });

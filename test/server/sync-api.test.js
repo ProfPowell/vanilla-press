@@ -301,6 +301,13 @@ describe('uploads from a document\'s editor default to its level (access levels)
     assert.equal((await upload({ document: friendsDoc, document_access: 'private' })).access, 'private');
   });
 
+  it("an unsaved page takes its address's section level before its first save; posts do not", async () => {
+    assert.equal((await upload({ document_collection: 'pages', document_slug: 'club/x' })).access, 'friends');
+    assert.equal((await upload({ document_collection: 'pages', document_slug: 'about' })).access, 'public');
+    assert.equal((await upload({ document_collection: 'posts', document_slug: 'club' })).access, 'public');
+    assert.equal((await upload({ document_collection: 'pages', document_slug: 'club/x', document_access: 'private' })).access, 'private');
+  });
+
   it('a restricted upload is written to media.json with its level', async () => {
     const item = await upload({ document_access: 'friends' });
     const entry = JSON.parse(readFileSync(join(site, 'content', 'media.json'), 'utf8')).find((e) => e.id === item.id);

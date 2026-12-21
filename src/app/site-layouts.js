@@ -4,12 +4,15 @@
  * The checker is loaded from the site's own Cook (`<siteDir>/node_modules/cook-ssg`)
  * so it always matches the Cook that builds the site. A Cook without
  * `cook-ssg/layouts` falls back to a plain scan of `src/layouts`.
+ * Each layout says whether it shows the page's text (`showsContent`), for the
+ * editor's note on a page's layout.
  */
 
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
+import { layoutShowsContent } from '../../editor/assets/js/settings-view.js';
 
 export const OLD_COOK_MESSAGE =
   "This site's Cook is too old for layouts built on other layouts; update cook-ssg";
@@ -45,6 +48,30 @@ async function readLayoutFiles(siteDir) {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Whether each listed layout shows the page's text: `${content}` in its own
+ * file and in every layout of its chain (a child layout's body is its
+ * parent's content). A layout whose file or chain can't be read is left out (unknown).
+ * @param {string} siteDir
+ * @param {Array<{ name: string, file?: string, chain?: string[] }>} layouts - the site Cook's listing
+ * @returns {Promise<Map<string, boolean>>}
+ */
+async function chainShowsContent(siteDir, layouts) {
+  const own = new Map();
+  for (const e of layouts) {
+    if (typeof e.file !== 'string') continue;
+    try {
+      own.set(e.name, layoutShowsContent(await readFile(join(siteDir, 'src', 'layouts', e.file), 'utf8')));
+    } catch { /* unreadable: unknown */ }
+  }
+  const out = new Map();
+  for (const e of layouts) {
+    const chain = Array.isArray(e.chain) && e.chain.length ? e.chain : [e.name];
+    if (chain.every((n) => own.has(n))) out.set(e.name, chain.every((n) => own.get(n)));
+  }
+  return out;
+}
+
 function fallbackLayout({ name, html }) {
   const source = html.replace(/<!--[\s\S]*?-->/g, '');
   const slots = new Set();
@@ -55,6 +82,7 @@ function fallbackLayout({ name, html }) {
   return {
     name, label: name, abstract: false, usable: !child, editable: true, missing: false,
     slots: [...slots].map((s) => ({ name: s, label: s })),
+    showsContent: layoutShowsContent(html),
   };
 }
 
@@ -71,6 +99,7 @@ export async function siteLayouts(siteDir, { importCook: load = importCook } = {
   if (cook && typeof cook.listLayouts === 'function') {
     try {
       const { layouts } = await cook.listLayouts(siteDir);
+      const showsContent = await chainShowsContent(siteDir, layouts);
       return {
         supported: true,
         message: null,
@@ -82,6 +111,7 @@ export async function siteLayouts(siteDir, { importCook: load = importCook } = {
           editable: Boolean(e.editable),
           missing: false,
           slots: (e.slots || []).filter((s) => s.name !== 'head').map((s) => ({ name: s.name, label: s.label })),
+          ...(showsContent.has(e.name) ? { showsContent: showsContent.get(e.name) } : {}),
         })),
       };
     } catch (err) {

@@ -30,6 +30,18 @@ describe('editor api client', () => {
     assert.deepEqual(bodies[1], { source: 'pexels', id: '2', document: 'doc_a', documentAccess: 'friends', documentSection: 'club' });
   });
 
+  it("importWebImage from a page carries its collection and address (its section can come from the address)", async () => {
+    const bodies = [];
+    globalThis.fetch = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return new Response('{}', { status: 200 }); };
+    api.setDocumentContext(() => ({ id: 'doc_new', collection: 'pages', slug: 'art/x' }));
+    try {
+      await api.importWebImage({ source: 'pexels', id: '3' });
+    } finally {
+      api.setDocumentContext(null);
+    }
+    assert.deepEqual(bodies[0], { source: 'pexels', id: '3', document: 'doc_new', documentCollection: 'pages', documentSlug: 'art/x' });
+  });
+
   it('updateDocument saves a document: PUT /documents/<id>', async () => {
     await api.updateDocument('x', { meta: {} });
     assert.deepEqual(calls, [{ url: '/api/documents/x', method: 'PUT' }]);
@@ -55,6 +67,15 @@ describe('editor api client', () => {
       { deleteBluesky: false },
       undefined,
     ]);
+  });
+
+  it('Publish and Update carry takeOver: true when asked to replace a page; never otherwise', async () => {
+    const bodies = [];
+    globalThis.fetch = async (url, opts) => { bodies.push(opts.body === undefined ? undefined : JSON.parse(opts.body)); return new Response('{}', { status: 200 }); };
+    await api.publishDocument('x', { takeOver: true });
+    await api.updatePost('x', { takeOver: true, confirmAccessWarnings: true });
+    await api.publishDocument('x', { takeOver: false });
+    assert.deepEqual(bodies, [{ takeOver: true }, { confirmAccessWarnings: true, takeOver: true }, undefined]);
   });
 
   it('getDocumentShares: GET /documents/<id>/shares', async () => {

@@ -60,7 +60,7 @@ import './components/save-bar.js';
 import { initPatterns } from './patterns.js';
 import { enabledDescriptors, unrepresentable, withoutDropped } from './component-model.js';
 import { initSiteMode } from './site-mode.js';
-import { saveErrorMessage, SITE } from './site-context.js';
+import { saveErrorMessage, SITE, withTakeOver, TAKE_OVER_DECLINED } from './site-context.js';
 import { openDraftStore, createEditorDrafts } from './drafts/post-editor-drafts.js';
 
 // Re-export meta-state functions for convenience
@@ -263,10 +263,11 @@ function createSlashPlugin() {
 /** Initialize the editor */
 export function initEditor() {
   const editorEl = document.querySelector('.editor-content');
-  // Files added while editing a post take its level (its own or its section's).
+  // Files added while editing a post take its level (its own or its section's;
+  // a page's section can come from its address, even before its first save).
   api.setDocumentContext(() => {
     const meta = getCurrentMeta();
-    return { id: getCurrentDocId(), access: meta.access, section: meta.section };
+    return { id: getCurrentDocId(), access: meta.access, section: meta.section, collection: meta.collection, slug: meta.slug };
   });
 
   if (!editorEl) {
@@ -692,6 +693,7 @@ export async function saveDocument() {
     postDrafts?.saveWarning(conflicts.get(docId));
     return false;
   }
+  if (takeOverAsking) return false; // the open question's save goes on when it is answered
 
   setSaveStatus('saving');
 
@@ -702,9 +704,18 @@ export async function saveDocument() {
     const regions = toRegionsAst(editorView.state.doc);
     const meta = metaToSave(getCurrentMeta());
 
-    const request = api.updateDocument(docId, { meta, blocks, regions });
-    inFlight = request;
-    const saved = await request.finally(() => { if (inFlight === request) inFlight = null; });
+    const send = (extra) => {
+      const request = api.updateDocument(docId, { meta, blocks, regions, ...extra });
+      inFlight = request;
+      return request.finally(() => { if (inFlight === request) inFlight = null; });
+    };
+    // A published page moved onto a page Vanilla Press didn't make: ask before replacing it
+    let refusedUrl = '';
+    const saved = await withTakeOver(send, (question) => {
+      refusedUrl = question.url;
+      return askTakeOver(question);
+    });
+    if (saved === TAKE_OVER_DECLINED) return keepAddress(docId, meta.slug, refusedUrl);
     postDrafts?.saveConfirmed(token, { docId, updated: saved?.meta?.updated ?? null, meta: saved?.meta ?? meta, blocks, regions })?.then(versionsChanged);
     applyDropped(saved?.dropped);
     setSaveStatus('saved', noticesMessage(saved));
@@ -718,6 +729,54 @@ export async function saveDocument() {
 
 /** The in-flight update, so a tab handing editing on can wait for it. */
 let inFlight = null;
+
+/** A save's take-over question is open: no other save runs until it is answered. */
+let takeOverAsking = false;
+
+/**
+ * Ask (in the editor's confirm panel) whether to replace a page Vanilla Press
+ * didn't make at the post's new address. Without the panel: no.
+ * @param {{ heading: string, body: string, confirm: string }} question
+ * @returns {Promise<boolean>}
+ */
+async function askTakeOver(question) {
+  const confirm = document.querySelector('confirm-panel[data-confirm]');
+  if (!confirm) return false;
+  takeOverAsking = true;
+  try {
+    return await confirm.ask(question);
+  } finally {
+    takeOverAsking = false;
+  }
+}
+
+/**
+ * Cancel on the take-over question: nothing was replaced, and the page stays
+ * at its stored address (asking again on every auto-save would never end);
+ * the rest of the edit is saved there.
+ * @param {string} docId
+ * @param {string} refused - the slug that was refused
+ * @param {string} url - the refused page's URL
+ * @returns {Promise<boolean>}
+ */
+async function keepAddress(docId, refused, url) {
+  let stored;
+  try {
+    stored = await api.getDocument(docId);
+  } catch (err) {
+    handleSaveError(docId, err);
+    return false;
+  }
+  if (getCurrentDocId() !== docId) return false;
+  const now = getCurrentMeta();
+  if (now.slug === refused) {
+    setCurrentMeta({ slug: stored.meta.slug });
+    slugHandEdited = handEditedOnLoad(getCurrentMeta());
+    window.__onMetaUpdate?.(getCurrentMeta());
+  }
+  addSaveNote(`Not moved: the page at ${url} stays as it is.`);
+  return saveDocument();
+}
 
 /** The in-flight create, so rapid auto-saves create one document, not several. */
 let creating = null;

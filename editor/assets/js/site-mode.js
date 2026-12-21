@@ -19,6 +19,8 @@
  * - Publish / Update first list any image with no alt text in a
  *   `<confirm-panel>` (both modes); then they save, POST publish / update
  *   (build, commit, push) and poll the live check until the page is up.
+ *   A page Vanilla Press didn't make at the address (409 `take-over`) is
+ *   replaced only after its question is answered Replace; Cancel changes nothing.
  * - The writing area (site mode) shows the site theme, or the open post's own
  *   page theme with the site header strip and the "Page theme: <name>" chip
  *   (GET /theme, loaded once; see pane-theme.js).
@@ -32,6 +34,7 @@
 import {
   SITE, backupOutcome, publishFailure, keepPollingBackup, createLiveTracker,
   savePill, primaryAction, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  withTakeOver, TAKE_OVER_DECLINED,
 } from './site-context.js';
 import { api } from './api-client.js';
 import { postUrlPath } from '../../../src/sync/paths.js';
@@ -508,8 +511,12 @@ async function runAction(action, { deleteBluesky } = {}) {
     try {
       const call = { publish: api.publishDocument, update: api.updatePost, unpublish: api.unpublishDocument }[action];
       const opts = { share: chosen.share, deleteBluesky: chosen.deleteBluesky ?? deleteBluesky };
-      /** Call once; when Bluesky did not take a short post, ask whether to publish anyway (and send it later). */
-      const attempt = async (extra) => {
+      /**
+       * Call once; when Bluesky did not take a short post, ask whether to publish anyway (and send it later);
+       * when a page Vanilla Press didn't make is at the address, ask whether to replace it (TAKE_OVER_DECLINED: no).
+       */
+      const attempt = (extra) => withTakeOver((more) => attemptOnce({ ...extra, ...more }), (q) => els.confirm.ask(q));
+      const attemptOnce = async (extra) => {
         try {
           return await call.call(api, docId, { ...opts, ...extra });
         } catch (err) {
@@ -521,18 +528,19 @@ async function runAction(action, { deleteBluesky } = {}) {
           return attempt({ ...extra, share: { kind: 'short', later: true } });
         }
       };
+      const notDone = () => show(els.actionState, action === 'update' ? 'Not updated' : 'Not published');
       try {
         result = await attempt({});
+        if (result === TAKE_OVER_DECLINED) return notDone();
         if (result?.bluesky409 !== undefined) return show(els.actionState, updateRefusedLine(result.bluesky409), 'error');
         if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
       } catch (err) {
         // Media more restricted than the post: nothing was done; go on only if the owner confirms.
         const warnings = err?.status === 409 ? err.data?.accessWarnings : null;
         if (!Array.isArray(warnings) || !warnings.length) throw err;
-        if (!(await els.confirm.ask(accessWarningText(warnings, action)))) {
-          return show(els.actionState, `Not ${action === 'update' ? 'updated' : 'published'}`);
-        }
+        if (!(await els.confirm.ask(accessWarningText(warnings, action)))) return notDone();
         result = await attempt({ confirmAccessWarnings: true });
+        if (result === TAKE_OVER_DECLINED) return notDone();
         if (result?.bluesky409 !== undefined) return show(els.actionState, updateRefusedLine(result.bluesky409), 'error');
         if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
       }

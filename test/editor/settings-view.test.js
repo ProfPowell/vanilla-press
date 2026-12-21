@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { statusBox, collectionOptions, urlPrefix, publishedDay, featuredModel, appearanceModel, pageThemeChoices, layoutChoices } from '../../editor/assets/js/settings-view.js';
+import {
+  statusBox, collectionOptions, urlPrefix, publishedDay, featuredModel, appearanceModel, pageThemeChoices, layoutChoices,
+  addressField, addressInput, layoutShowsContent, layoutContentNote, documentSection, sectionField,
+} from '../../editor/assets/js/settings-view.js';
 
 const NOT_LIVE = "Your saved edits aren't on the live site yet. Update builds the site and pushes them.";
 
@@ -253,5 +256,124 @@ describe('accessModel', () => {
   });
   it('an unknown stored level is shown as private', () => {
     assert.equal(accessModel({ access: 'members' }, null).value, 'private');
+  });
+});
+
+describe('addressField', () => {
+  it('a page: Address, a / prefix and no /pages/', () => {
+    const f = addressField({ collection: 'pages', slug: 'node-tutorial/setup' }, { pages: {} });
+    assert.equal(f.label, 'Address');
+    assert.equal(f.prefix, '/');
+    assert.equal(f.value, 'node-tutorial/setup');
+    assert.equal(f.readOnly, false);
+    assert.equal(f.hint, 'Use / for folders, as in node-tutorial/setup.');
+  });
+
+  it('the home page shows / read-only', () => {
+    const f = addressField({ collection: 'pages', slug: 'index' }, {});
+    assert.deepEqual(f, { label: 'Address', prefix: '/', value: '', hint: 'The home page. Its address can\'t change.', readOnly: true });
+  });
+
+  it('posts are unchanged: URL with the collection prefix', () => {
+    assert.deepEqual(addressField({ collection: 'posts', slug: 'hello' }, {}),
+      { label: 'URL', prefix: '/posts/', value: 'hello', hint: null, readOnly: false });
+    assert.equal(addressField({ collection: 'notes', slug: 'n1' }, { notes: { path: 'journal' } }).prefix, '/journal/');
+    assert.equal(addressField({ slug: 'x' }, {}).prefix, '/posts/');
+  });
+});
+
+describe('addressInput', () => {
+  it('trims spaces and slashes at the ends; a valid address has no error', () => {
+    assert.deepEqual(addressInput(' /about/me/ '), { slug: 'about/me', error: null });
+    assert.deepEqual(addressInput('index'), { slug: 'index', error: null });
+  });
+
+  it('an address the rules refuse: an error, as isValidAddress says', () => {
+    const msg = 'Use lowercase letters, digits, - . _ and / between folders.';
+    for (const bad of ['', '/', 'About', 'a//b', 'a--b', '../x', 'a/index']) {
+      assert.deepEqual(addressInput(bad), { slug: null, error: msg }, bad);
+    }
+  });
+});
+
+describe('layoutShowsContent', () => {
+  it('true when the layout places ${content}', () => {
+    assert.equal(layoutShowsContent('<html><body><main>${content}</main></body></html>'), true);
+    assert.equal(layoutShowsContent('<main>${ content }</main>'), true);
+  });
+
+  it('false without it, or only in a comment', () => {
+    assert.equal(layoutShowsContent('<html><body><header>${title}</header></body></html>'), false);
+    assert.equal(layoutShowsContent('<body><!-- ${content} --></body>'), false);
+    assert.equal(layoutShowsContent(''), false);
+    assert.equal(layoutShowsContent(null), false);
+  });
+});
+
+describe('layoutContentNote', () => {
+  const NOTE = "This layout doesn't show the page's text.";
+  const listing = { layouts: [{ name: 'page', showsContent: true }, { name: 'cards', showsContent: false }, { name: 'old' }] };
+
+  it("a page whose layout doesn't show ${content}: the note", () => {
+    assert.equal(layoutContentNote({ collection: 'pages', layout: 'cards' }, listing), NOTE);
+  });
+
+  it('the collection default counts when the page has no layout of its own', () => {
+    assert.equal(layoutContentNote({ collection: 'pages', layout: '' }, listing, 'cards'), NOTE);
+    assert.equal(layoutContentNote({ collection: 'pages' }, listing, 'page'), null);
+  });
+
+  it('none when the layout shows it, is unknown, or the document is not a page', () => {
+    assert.equal(layoutContentNote({ collection: 'pages', layout: 'page' }, listing), null);
+    assert.equal(layoutContentNote({ collection: 'pages', layout: 'old' }, listing), null);
+    assert.equal(layoutContentNote({ collection: 'pages', layout: 'gone' }, listing), null);
+    assert.equal(layoutContentNote({ collection: 'pages', layout: 'cards' }, null), null);
+    assert.equal(layoutContentNote({ collection: 'posts', layout: 'cards' }, listing), null);
+  });
+});
+
+describe('documentSection and sectionField', () => {
+  const sections = [
+    { id: 'art', label: 'Art', access: 'friends' },
+    { id: 'code', slug: 'software', label: 'Code', access: null },
+  ];
+
+  it("a page's section: its own, else the one its first folder names (slug, else id)", () => {
+    assert.equal(documentSection({ collection: 'pages', slug: 'art/sketches' }, sections).id, 'art');
+    assert.equal(documentSection({ collection: 'pages', slug: 'software/x' }, sections).id, 'code');
+    assert.equal(documentSection({ collection: 'pages', slug: 'code/x' }, sections), null);
+    assert.equal(documentSection({ collection: 'pages', slug: 'art', section: 'code' }, sections).id, 'code');
+    assert.equal(documentSection({ collection: 'pages', slug: 'index' }, sections), null);
+  });
+
+  it('a post: only its own section (the address rule is for pages)', () => {
+    assert.equal(documentSection({ collection: 'posts', slug: 'art' }, sections), null);
+    assert.equal(documentSection({ collection: 'posts', slug: 'x', section: 'art' }, sections).id, 'art');
+  });
+
+  it("a page at /art/ is Friends with no section field (the panel's access)", () => {
+    const meta = { collection: 'pages', slug: 'art/x' };
+    assert.equal(accessModel(meta, documentSection(meta, sections)).value, 'friends');
+  });
+
+  it('the Section select: shown for pages, the sections, the page\'s own value', () => {
+    const f = sectionField({ collection: 'pages', slug: 'about', section: 'code' }, sections);
+    assert.equal(f.shown, true);
+    assert.equal(f.value, 'code');
+    assert.deepEqual(f.options, [
+      { value: '', label: 'None' }, { value: 'art', label: 'Art' }, { value: 'code', label: 'Code' },
+    ]);
+  });
+
+  it('with no section of its own, the first choice names the one its address gives', () => {
+    const f = sectionField({ collection: 'pages', slug: 'art/x' }, sections);
+    assert.equal(f.value, '');
+    assert.deepEqual(f.options[0], { value: '', label: 'From the address (Art)' });
+  });
+
+  it('a section the site no longer has is kept, marked missing; posts: not shown', () => {
+    assert.deepEqual(sectionField({ collection: 'pages', slug: 'a', section: 'gone' }, sections).options.at(-1),
+      { value: 'gone', label: 'gone (missing)' });
+    assert.equal(sectionField({ collection: 'posts', slug: 'a' }, sections).shown, false);
   });
 });

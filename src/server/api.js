@@ -524,18 +524,22 @@ export function mountApi(router, db, options) {
    * The level a file added from a document's editor defaults to: the document's
    * effective level (its own `access` or its section's, whichever is higher),
    * from the stored document (`document`, its id) and the editor's current,
-   * possibly unsaved, `access` and `section`; the higher of the two. Unknown
-   * levels count as private. Nothing given (the media library itself): public.
-   * @param {{ document?: unknown, access?: unknown, section?: unknown }} from
+   * possibly unsaved, `access`, `section`, `collection` and `slug` (a page's
+   * address gives its section, as `documentAccess` says); the higher of the two.
+   * Unknown levels count as private. Nothing given (the media library itself): public.
+   * @param {{ document?: unknown, access?: unknown, section?: unknown, collection?: unknown, slug?: unknown }} from
    * @returns {'public'|'friends'|'private'}
    */
-  function editorLevel({ document, access, section }) {
+  function editorLevel({ document, access, section, collection, slug }) {
     const siteDir = ws ? ws.siteDir : null;
     const stored = typeof document === 'string' && document ? getDocument(db, document) : null;
-    const given = access != null || section != null;
+    const text = (v) => (typeof v === 'string' && v ? v : undefined);
+    const given = access != null || section != null || (text(collection) && text(slug));
     return higherAccess(
       stored ? documentAccess(siteDir, stored.meta) : null,
-      given ? documentAccess(siteDir, { access: access ?? undefined, section: typeof section === 'string' ? section : undefined }) : null,
+      given ? documentAccess(siteDir, {
+        access: access ?? undefined, section: text(section), collection: text(collection), slug: text(slug),
+      }) : null,
     );
   }
 
@@ -637,7 +641,8 @@ export function mountApi(router, db, options) {
       credit = storedCredit(given);
     }
     // access: public (default), friends or private. Without one given: an upload from a
-    // document's editor (document, document_access, document_section) takes that document's
+    // document's editor (document, document_access, document_section, document_collection,
+    // document_slug) takes that document's
     // level, an edited copy keeps the original's; the higher of the two.
     if (fields.access && !validAccess.includes(fields.access)) {
       sendJson(res, 400, { error: `access must be one of: ${validAccess.join(', ')}` });
@@ -645,7 +650,10 @@ export function mountApi(router, db, options) {
     }
     const access = fields.access || higherAccess(
       original?.access,
-      editorLevel({ document: fields.document, access: fields.document_access, section: fields.document_section }),
+      editorLevel({
+        document: fields.document, access: fields.document_access, section: fields.document_section,
+        collection: fields.document_collection, slug: fields.document_slug,
+      }),
     );
     let source = null;
     if (fields.source) {
@@ -785,10 +793,12 @@ export function mountApi(router, db, options) {
   // Copy a result the app's web image search cached into the library. Only the
   // source and id come from the client: the URL, bytes and credit are the search's.
   route.add('POST', '/api/media/import', jsonErrors(async (req, res) => {
-    const { source, id, alt, document, documentAccess: docAccess, documentSection } = req.body || {};
+    const {
+      source, id, alt, document, documentAccess: docAccess, documentSection, documentCollection, documentSlug,
+    } = req.body || {};
     if (typeof source !== 'string' || !source || typeof id !== 'string' || !id
       || (alt !== undefined && alt !== null && typeof alt !== 'string')) {
-      sendJson(res, 400, { error: 'Expected { source, id, alt?, document?, documentAccess?, documentSection? }' });
+      sendJson(res, 400, { error: 'Expected { source, id, alt?, document?, documentAccess?, documentSection?, documentCollection?, documentSlug? }' });
       return;
     }
     if (!options.webImages) {
@@ -844,7 +854,7 @@ export function mountApi(router, db, options) {
       source: mediaSource(source) ?? (credit ? 'manual' : null),
       credit,
       // Copied from a document's editor: that document's level (else public).
-      access: editorLevel({ document, access: docAccess, section: documentSection }),
+      access: editorLevel({ document, access: docAccess, section: documentSection, collection: documentCollection, slug: documentSlug }),
     };
     storeMedia(row, data);
     sendJson(res, 201, mediaItem(row, await usageMap()));

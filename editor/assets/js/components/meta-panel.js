@@ -3,7 +3,8 @@
  *
  * Top to bottom: the "changed on disk" notice (when in conflict), the
  * publishing status box (site mode; `vp serve` keeps its Status select),
- * URL (the collection's prefix plus the slug), Description with its hint,
+ * URL (the collection's prefix plus the slug; for a page its Address, `/` plus
+ * the folders, checked as typed, home read-only), a page's Section, Description with its hint,
  * Featured image (a thumbnail and file name, Choose… and Remove), Tags, Collection (a select from the site's `collections` config) and
  * Appearance (<appearance-section>) and Versions (the post's recent versions
  * kept in this browser, <versions-list>: Look, Restore). The title is the document's first line
@@ -24,8 +25,11 @@ import {
   saveDocument, loadDocument, getPostVersions, versionDifferences, canRestoreVersion, restoreVersion, handleSaveError, loadVersionOnDisk, setSlugHandEdited, refreshMetaLine, metaEdited,
 } from '../editor.js';
 import { onMetaUpdate as onSiteMetaUpdate, isSiteMode, altCheckPasses } from '../site-mode.js';
-import { statusBox, accessModel, collectionOptions, layoutChoices, urlPrefix, featuredModel } from '../settings-view.js';
-import { SITE, displayMediaUrl } from '../site-context.js';
+import {
+  statusBox, accessModel, collectionOptions, layoutChoices, featuredModel,
+  addressField, addressInput, documentSection, sectionField, layoutContentNote,
+} from '../settings-view.js';
+import { SITE, displayMediaUrl, withTakeOver, TAKE_OVER_DECLINED } from '../site-context.js';
 import { openMediaPicker } from './media-picker.js';
 import './appearance-section.js';
 import './versions-list.js';
@@ -150,11 +154,17 @@ export class MetaPanel extends HTMLElement {
       </div>
 
       <div class="field">
-        <label for="meta-slug">URL</label>
+        <label for="meta-slug" data-url-label>URL</label>
         <div class="url-field">
           <span class="url-prefix" id="meta-url-prefix" data-url-prefix>/posts/</span>
-          <input type="text" id="meta-slug" value="" aria-describedby="meta-url-prefix" spellcheck="false" autocapitalize="off"/>
+          <input type="text" id="meta-slug" value="" aria-describedby="meta-url-prefix meta-slug-hint" spellcheck="false" autocapitalize="off"/>
         </div>
+        <p class="hint" id="meta-slug-hint" data-address-hint hidden></p>
+      </div>
+
+      <div class="field" data-section-field hidden>
+        <label for="meta-section">Section</label>
+        <select id="meta-section"></select>
       </div>
 
       <div class="field">
@@ -189,8 +199,9 @@ export class MetaPanel extends HTMLElement {
 
       <div class="field">
         <label for="meta-layout">Layout</label>
-        <select id="meta-layout"></select>
+        <select id="meta-layout" aria-describedby="meta-layout-content-note"></select>
         <p class="meta-note" data-layout-note hidden></p>
+        <p class="meta-note" id="meta-layout-content-note" data-layout-content-note hidden></p>
       </div>
 
       <appearance-section></appearance-section>
@@ -228,13 +239,31 @@ export class MetaPanel extends HTMLElement {
     slugInput.addEventListener('input', () => {
       // Edited by hand: it stops following the title (cleared, it follows again)
       setSlugHandEdited(!!slugInput.value);
-      setCurrentMeta({ slug: slugInput.value });
+      if (getCurrentMeta().collection === 'pages') {
+        // A page's address: kept only once the address rules accept it (the hint says why not)
+        const { slug, error } = addressInput(slugInput.value);
+        this.renderAddressHint(error);
+        if (!slug) return;
+        setCurrentMeta({ slug });
+        this.renderAccess(getCurrentMeta()); // its first folder may put it in a section
+        this.renderSection(getCurrentMeta());
+      } else {
+        setCurrentMeta({ slug: slugInput.value });
+      }
+      metaEdited();
+    });
+
+    this.querySelector('#meta-section').addEventListener('change', (e) => {
+      setCurrentMeta({ section: e.target.value || null });
+      this.renderAccess(getCurrentMeta());
       metaEdited();
     });
 
     collectionSelect.addEventListener('change', () => {
       setCurrentMeta({ collection: collectionSelect.value });
       this.renderUrlPrefix(getCurrentMeta());
+      this.renderSection(getCurrentMeta());
+      this.renderAccess(getCurrentMeta());
       this.renderLayouts(getCurrentMeta()); // the collection default's name follows
       refreshMetaLine();
       // With no layout of its own, the post's layout is the collection's: its regions follow
@@ -252,6 +281,7 @@ export class MetaPanel extends HTMLElement {
     this.querySelector('#meta-layout').addEventListener('change', (e) => {
       const layout = e.target.value;
       setCurrentMeta({ layout });
+      this.renderLayoutContentNote(getCurrentMeta());
       this.fireLayoutChange(layout);
       metaEdited();
     });
@@ -398,9 +428,15 @@ export class MetaPanel extends HTMLElement {
         : { status: 'published', published: meta.published || new Date().toISOString() };
       const before = { status: meta.status, published: meta.published };
       setCurrentMeta(update);
+      let sent;
       try {
-        // Saving syncs the document to the site (HTML added or removed)
-        await api.updateDocument(docId, { meta: { ...getCurrentMeta() } });
+        // Saving syncs the document to the site (HTML added or removed); a page Vanilla
+        // Press didn't make at the address is replaced only if the owner says so
+        const confirm = document.querySelector('confirm-panel[data-confirm]');
+        sent = await withTakeOver(
+          (extra) => api.updateDocument(docId, { meta: { ...getCurrentMeta() }, ...extra }),
+          async (question) => Boolean(confirm && await confirm.ask(question)),
+        );
       } catch (err) {
         // Not saved: put the local status back so auto-save and the panel
         // agree with the server again.
@@ -410,6 +446,18 @@ export class MetaPanel extends HTMLElement {
         }
         handleSaveError(docId, err);
         throw err;
+      }
+      if (sent === TAKE_OVER_DECLINED) {
+        // Cancel: nothing was published; the post stays a draft
+        if (getCurrentDocId() === docId) {
+          setCurrentMeta(before);
+          this.syncFromMeta(getCurrentMeta());
+        }
+        if (buildStatus) {
+          buildStatus.textContent = 'Not published';
+          buildStatus.className = 'build-status';
+        }
+        return;
       }
 
       const { syncEnabled } = await api.getWorkspace();
@@ -445,7 +493,7 @@ export class MetaPanel extends HTMLElement {
     const statusSelect = this.querySelector('#meta-status');
     const publishBtn = this.querySelector('[data-publish]');
 
-    if (slugInput && slugInput !== document.activeElement) slugInput.value = meta.slug || '';
+    if (slugInput && slugInput !== document.activeElement) slugInput.value = addressField(meta, this._collections).value;
     if (descInput && descInput !== document.activeElement) descInput.value = meta.description || '';
     if (statusSelect) statusSelect.value = meta.status || 'draft';
 
@@ -460,6 +508,7 @@ export class MetaPanel extends HTMLElement {
 
     this.renderStatus(meta);
     this.renderAccess(meta);
+    this.renderSection(meta);
     this.renderCollections(meta);
     this.renderLayouts(meta);
     this.renderUrlPrefix(meta);
@@ -547,11 +596,11 @@ export class MetaPanel extends HTMLElement {
     noteEl.hidden = !note;
   }
 
-  /** The "Who can see this" select, clamped to the post's section level, with the section line and note. */
+  /** The "Who can see this" select, clamped to the post's section level (a page's: its own or its address's), with the section line and note. */
   renderAccess(meta) {
     const select = this.querySelector('#meta-access');
     if (!select) return;
-    const section = this._sections.find((x) => x.id === meta.section) || null;
+    const section = documentSection(meta, this._sections);
     const model = accessModel(meta, section);
     const same = model.options.length === select.options.length
       && model.options.every((c, i) => select.options[i].value === c.value && select.options[i].disabled === !!c.disabled);
@@ -570,6 +619,25 @@ export class MetaPanel extends HTMLElement {
       el.textContent = text || '';
       el.hidden = !text;
     }
+  }
+
+  /** A page's Section select (hidden for other collections). */
+  renderSection(meta) {
+    const select = this.querySelector('#meta-section');
+    if (!select) return;
+    const { shown, value, options } = sectionField(meta, this._sections);
+    select.closest('[data-section-field]').hidden = !shown;
+    const same = options.length === select.options.length
+      && options.every((c, i) => select.options[i].value === c.value && select.options[i].textContent === c.label);
+    if (!same) {
+      select.replaceChildren(...options.map((c) => {
+        const opt = document.createElement('option');
+        opt.value = c.value;
+        opt.textContent = c.label;
+        return opt;
+      }));
+    }
+    select.value = value;
   }
 
   /** The Collection select: the config's collections, plus the post's own when not listed. */
@@ -614,11 +682,44 @@ export class MetaPanel extends HTMLElement {
     const message = this.layoutsListing?.message || '';
     note.textContent = message;
     note.hidden = !message;
+    this.renderLayoutContentNote(meta);
   }
 
+  /** A page's layout (its own or the collection's) that doesn't show the page's text: say so. */
+  renderLayoutContentNote(meta) {
+    const note = this.querySelector('[data-layout-content-note]');
+    if (!note) return;
+    const collectionLayout = collectionOutput(meta.collection || 'posts', this._collections).layout || '';
+    const text = layoutContentNote(meta, this.layoutsListing, collectionLayout);
+    note.textContent = text || '';
+    note.hidden = !text;
+  }
+
+  /** The URL field's label, prefix, hint and read-only state: a page's Address, else the collection's URL. */
   renderUrlPrefix(meta) {
+    const field = addressField(meta, this._collections);
     const prefix = this.querySelector('[data-url-prefix]');
-    if (prefix) prefix.textContent = urlPrefix(meta.collection || 'posts', this._collections);
+    if (prefix) prefix.textContent = field.prefix;
+    const label = this.querySelector('[data-url-label]');
+    if (label) label.textContent = field.label;
+    const input = this.querySelector('#meta-slug');
+    if (input) input.readOnly = field.readOnly;
+    this._addressHint = field.hint;
+    this.renderAddressHint(null);
+  }
+
+  /**
+   * The hint under the URL field: `error` (an address the rules refuse) when
+   * given, else the field's own hint (none for posts).
+   * @param {string|null} error
+   */
+  renderAddressHint(error) {
+    const hint = this.querySelector('[data-address-hint]');
+    if (!hint) return;
+    const text = error || this._addressHint || '';
+    hint.textContent = text;
+    hint.hidden = !text;
+    hint.classList.toggle('error', Boolean(error));
   }
 
   renderTags(tags) {

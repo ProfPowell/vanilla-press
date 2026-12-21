@@ -1,11 +1,12 @@
 /**
  * What the Post settings panel shows: the publishing status box, the
- * Collection choices, the URL prefix, the Featured image and Appearance. Pure (no DOM), for meta-panel.js.
+ * Collection choices, the URL prefix (a page's Address), a page's Section, the
+ * layout's content note, the Featured image and Appearance. Pure (no DOM), for meta-panel.js.
  *
  * @module editor/settings-view
  */
 
-import { collectionOutput } from '../../../src/sync/paths.js';
+import { collectionOutput, isValidAddress, HOME_SLUG } from '../../../src/sync/paths.js';
 import { mediaFileOf } from '../../../src/media/usage.js';
 import { validAccess } from '../../../src/schema/content-schema.js';
 import { SAFE_ID, ADJUST_ID } from '../../../src/themes/theme-setting.js';
@@ -89,6 +90,106 @@ export function layoutChoices(listing, { collectionLayout = '', current = '' } =
 export function urlPrefix(collection, collectionsConfig) {
   const dir = collectionOutput(collection, collectionsConfig || {}).path.replace(/^\/+|\/+$/g, '');
   return `/${dir ? dir + '/' : ''}`;
+}
+
+const ADDRESS_HINT = 'Use / for folders, as in node-tutorial/setup.';
+const HOME_HINT = "The home page. Its address can't change.";
+const ADDRESS_ERROR = 'Use lowercase letters, digits, - . _ and / between folders.';
+
+/**
+ * The URL field. A page's slug is its whole address (folders joined by `/`),
+ * so it is labelled Address with the prefix `/`; the home page (`index`) shows
+ * `/` alone, read-only. Every other collection: URL, its collection prefix, as before.
+ * @param {{ collection?: string, slug?: string }} meta
+ * @param {Object} [collectionsConfig]
+ * @returns {{ label: string, prefix: string, value: string, hint: string|null, readOnly: boolean }}
+ */
+export function addressField(meta, collectionsConfig) {
+  const collection = meta?.collection || 'posts';
+  const slug = meta?.slug || '';
+  if (collection !== 'pages') {
+    return { label: 'URL', prefix: urlPrefix(collection, collectionsConfig), value: slug, hint: null, readOnly: false };
+  }
+  if (slug === HOME_SLUG) return { label: 'Address', prefix: '/', value: '', hint: HOME_HINT, readOnly: true };
+  return { label: 'Address', prefix: '/', value: slug, hint: ADDRESS_HINT, readOnly: false };
+}
+
+/**
+ * What was typed in a page's Address field: the slug to store (spaces and
+ * slashes at the ends dropped), or the message when `isValidAddress` refuses it.
+ * @param {string} text
+ * @returns {{ slug: string|null, error: string|null }}
+ */
+export function addressInput(text) {
+  const slug = String(text ?? '').trim().replace(/^\/+|\/+$/g, '');
+  return isValidAddress(slug) ? { slug, error: null } : { slug: null, error: ADDRESS_ERROR };
+}
+
+/**
+ * Whether a layout's HTML places the page's text (`${content}`, outside comments).
+ * @param {string} layoutHtml
+ * @returns {boolean}
+ */
+export function layoutShowsContent(layoutHtml) {
+  if (typeof layoutHtml !== 'string') return false;
+  return /\$\{\s*content\s*\}/.test(layoutHtml.replace(/<!--[\s\S]*?-->/g, ''));
+}
+
+const NO_CONTENT_NOTE = "This layout doesn't show the page's text.";
+
+/**
+ * The note under a page's Layout select when its layout (its own, else the
+ * collection default) doesn't show the page's text: the listing's
+ * `showsContent` is false. Unknown (not listed, or no flag): no note.
+ * @param {{ collection?: string, layout?: string }} meta
+ * @param {{ layouts?: Array<{ name: string, showsContent?: boolean }> }|null} listing - GET /layouts
+ * @param {string} [collectionLayout]
+ * @returns {string|null}
+ */
+export function layoutContentNote(meta, listing, collectionLayout = '') {
+  if (meta?.collection !== 'pages') return null;
+  const name = meta.layout || collectionLayout;
+  const entry = (Array.isArray(listing?.layouts) ? listing.layouts : []).find((l) => l.name === name);
+  return entry?.showsContent === false ? NO_CONTENT_NOTE : null;
+}
+
+/** The section a page's address puts it in: the one whose slug (its id when it has none) is the first folder. */
+const addressSection = (sections, slug) => {
+  const first = typeof slug === 'string' ? slug.split('/')[0] : '';
+  return first ? sections.find((s) => (s.slug || s.id) === first) || null : null;
+};
+
+/**
+ * The document's section (for its level): its own `section`, else for a page
+ * the one its address puts it in (the server's `documentAccess` rule). Null when none.
+ * @param {{ collection?: string, slug?: string, section?: string }} meta
+ * @param {Array<{ id: string, slug?: string, label?: string, access?: string|null }>} sections
+ * @returns {{ id: string, slug?: string, label?: string, access?: string|null }|null}
+ */
+export function documentSection(meta, sections) {
+  const list = Array.isArray(sections) ? sections : [];
+  if (meta?.section) return list.find((s) => s.id === meta.section) || null;
+  return meta?.collection === 'pages' ? addressSection(list, meta.slug) : null;
+}
+
+/**
+ * A page's Section select: shown for pages only. The first choice is no
+ * section of its own, named for the one its address gives when there is one;
+ * then the site's sections; a stored section the site no longer has is kept, marked missing.
+ * @param {{ collection?: string, slug?: string, section?: string }} meta
+ * @param {Array<{ id: string, slug?: string, label?: string }>} sections
+ * @returns {{ shown: boolean, value: string, options: Array<{ value: string, label: string }> }}
+ */
+export function sectionField(meta, sections) {
+  const list = Array.isArray(sections) ? sections : [];
+  const value = meta?.section || '';
+  const fromAddress = addressSection(list, meta?.slug);
+  const options = [
+    { value: '', label: fromAddress ? `From the address (${fromAddress.label || fromAddress.id})` : 'None' },
+    ...list.map((s) => ({ value: s.id, label: s.label || s.id })),
+  ];
+  if (value && !list.some((s) => s.id === value)) options.push({ value, label: `${value} (missing)` });
+  return { shown: meta?.collection === 'pages', value, options };
 }
 
 /**

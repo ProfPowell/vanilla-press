@@ -52,3 +52,36 @@ describe('slugAfterTitleEdit keeps a published slug', () => {
     assert.equal(slugAfterTitleEdit(meta, '!!!', { handEdited: false }), 'old');
   });
 });
+
+describe('a page\'s address follows its title under its current folder', () => {
+  const page = (slug, extra = {}) => ({ collection: 'pages', title: 'Old', slug, status: 'draft', ...extra });
+
+  it('unpublished, not hand-edited: the new title under the same folder', () => {
+    assert.equal(slugAfterTitleEdit(page('node-tutorial/old'), 'Express Basics', { handEdited: false }), 'node-tutorial/express-basics');
+    assert.equal(slugAfterTitleEdit(page('old'), 'Express Basics', { handEdited: false }), 'express-basics');
+  });
+
+  it('published or hand-edited: the address stays', () => {
+    assert.equal(slugAfterTitleEdit(page('a/old', { status: 'published' }), 'New', { handEdited: false }), 'a/old');
+    assert.equal(slugAfterTitleEdit(page('a/mine'), 'New', { handEdited: true }), 'a/mine');
+  });
+
+  it('the home page keeps index; a title giving index (or nothing) keeps the address', () => {
+    assert.equal(slugAfterTitleEdit(page('index'), 'Welcome', { handEdited: false }), 'index');
+    assert.equal(slugAfterTitleEdit(page('a/old'), 'Index', { handEdited: false }), 'a/old');
+    assert.equal(slugAfterTitleEdit(page('old'), '!!!', { handEdited: false }), 'old');
+  });
+
+  it('hand-edited means the last folder is not what the title gives; home always is', () => {
+    assert.equal(slugIsHandEdited(page('node-tutorial/old')), false);
+    assert.equal(slugIsHandEdited(page('node-tutorial/mine')), true);
+    assert.equal(slugIsHandEdited(page('index', { title: 'Index' })), true);
+    // posts: the whole slug, as before
+    assert.equal(slugIsHandEdited({ collection: 'posts', title: 'Old', slug: 'x/old' }), true);
+  });
+
+  it('a new page\'s placeholder under a folder still follows its first title', () => {
+    assert.equal(isPlaceholderSlug('node-tutorial/untitled-m3x9k2'), true);
+    assert.equal(isPlaceholderSlug('node-tutorial/hello'), false);
+  });
+});

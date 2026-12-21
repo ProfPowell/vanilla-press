@@ -13,6 +13,11 @@
   gap: 6px;
 }
 
+/* A page's Section field is hidden for other collections */
+.meta-panel .field[hidden] {
+  display: none;
+}
+
 .meta-panel :is(label, .field-label) {
   display: block;
   margin: 0;
@@ -55,6 +60,11 @@
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
+}
+
+/* A page's address the rules refuse: the hint says why */
+.meta-panel .hint.error {
+  color: var(--color-error-text);
 }
 
 /* Publishing status (site mode): shown, not edited */

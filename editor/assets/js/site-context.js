@@ -280,3 +280,38 @@ export function saveErrorMessage(err) {
 
 /** The site being edited in this page, or null (no `?site=`, or not in a browser). */
 export const SITE = typeof location === 'undefined' ? null : siteFromSearch(location.search);
+
+/** What `withTakeOver` gives when the owner chose Cancel: nothing was sent again. */
+export const TAKE_OVER_DECLINED = Symbol('take over declined');
+
+/**
+ * The confirm panel's question for a refusal because a page Vanilla Press
+ * didn't make is at the address (409 `{ code: 'take-over', url, error }`):
+ * the server's exact text, and Replace (`url`: the page's, for the caller). Null for any other error.
+ * @param {Error & { status?: number, data?: { code?: string, url?: string, error?: string } }} err
+ * @returns {{ heading: string, body: string, confirm: string, url: string }|null}
+ */
+export function takeOverAsk(err) {
+  if (err?.status !== 409 || err.data?.code !== 'take-over') return null;
+  return { heading: `Replace the page at ${err.data.url}?`, body: err.data.error, confirm: 'Replace', url: err.data.url };
+}
+
+/**
+ * Send a request (Publish, Update or a save); when it is refused because a
+ * page Vanilla Press didn't make is at the address, ask, and on Replace send
+ * it again with `takeOver: true`. Cancel sends nothing more.
+ * @template T
+ * @param {(extra: { takeOver?: true }) => Promise<T>} send
+ * @param {(question: { heading: string, body: string, confirm: string, url: string }) => Promise<boolean>} ask
+ * @returns {Promise<T|typeof TAKE_OVER_DECLINED>}
+ */
+export async function withTakeOver(send, ask) {
+  try {
+    return await send({});
+  } catch (err) {
+    const question = takeOverAsk(err);
+    if (!question) throw err;
+    if (!(await ask(question))) return TAKE_OVER_DECLINED;
+    return send({ takeOver: true });
+  }
+}

@@ -126,4 +126,9 @@ test("uploadForm: an upload from a document's editor names the document, its lev
   assert.equal(newDoc.get('document'), 'doc_new');
   assert.equal(newDoc.has('document_access'), false);
   assert.equal(newDoc.has('document_section'), false);
+  const page = uploadForm(f, { document: { id: 'doc_p', collection: 'pages', slug: 'art/x' } });
+  assert.equal(page.get('document_collection'), 'pages');
+  assert.equal(page.get('document_slug'), 'art/x');
+  assert.equal(newDoc.has('document_collection'), false);
+  assert.equal(newDoc.has('document_slug'), false);
 });

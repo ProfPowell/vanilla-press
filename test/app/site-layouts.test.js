@@ -40,6 +40,28 @@ describe('siteLayouts', () => {
     ]);
   });
 
+  it("marks whether each layout shows the page's text: ${content} in it and in every layout it builds on", async () => {
+    const dir = mk();
+    writeFileSync(join(dir, 'src/layouts/base.html'), '<html><body><main>${content}</main></body></html>');
+    writeFileSync(join(dir, 'src/layouts/page.html'), '<html data-template="base"><body>${content}</body></html>');
+    writeFileSync(join(dir, 'src/layouts/cards.html'), '<html data-template="base"><body><p>${title}</p></body></html>');
+    writeFileSync(join(dir, 'src/layouts/bare.html'), '<html><body><!-- ${content} --></body></html>');
+    const entry = (name, chain) => ({ name, file: `${name}.html`, chain, label: name, abstract: false, editable: true, ok: true, slots: [] });
+    const importCook = async () => ({
+      listLayouts: async () => ({
+        layouts: [entry('base', ['base']), entry('page', ['page', 'base']), entry('cards', ['cards', 'base']),
+          entry('bare', ['bare']), entry('gone', ['gone'])],
+        includes: [], problems: [],
+      }),
+    });
+    const by = Object.fromEntries((await siteLayouts(dir, { importCook })).layouts.map((l) => [l.name, l.showsContent]));
+    assert.deepEqual(by, { base: true, page: true, cards: false, bare: false, gone: undefined });
+    // The plain scan marks it too
+    const scan = Object.fromEntries((await siteLayouts(dir, { importCook: async () => null })).layouts.map((l) => [l.name, l.showsContent]));
+    assert.equal(scan.base, true);
+    assert.equal(scan.bare, false);
+  });
+
   it('falls back to a scan when the site has no Cook layouts export', async () => {
     const dir = mk();
     writeFileSync(join(dir, 'src/layouts/post.html'), '<html><body><main>${content}</main>${slot:aside}${slot:head}</body></html>');

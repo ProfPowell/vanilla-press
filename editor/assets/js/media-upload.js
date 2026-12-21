@@ -9,11 +9,12 @@ const UNREACHABLE = "Upload failed: the app didn't answer. Is vp still running?"
 
 /**
  * The multipart form for one upload. `document` (an upload from a document's
- * editor): its id, level and section, so the server gives the file that
+ * editor): its id, level, section, collection and slug (a page's address gives
+ * its section before its first save), so the server gives the file that
  * document's level (the media library itself sends none: public).
  * @param {File} file
  * @param {{ alt?: string|null, editedFrom?: string, credit?: object, source?: string, access?: string,
- *   document?: { id?: string, access?: string, section?: string }|null }} [opts] `access` is the
+ *   document?: { id?: string, access?: string, section?: string, collection?: string, slug?: string }|null }} [opts] `access` is the
  *   file's own level (a collection item's photo), which wins over a document's
  * @returns {FormData}
  */
@@ -28,6 +29,8 @@ export function uploadForm(file, { alt, editedFrom, credit, source, access, docu
   if (document?.id) form.append('document', document.id);
   if (document?.access != null) form.append('document_access', document.access);
   if (document?.section != null) form.append('document_section', document.section);
+  if (document?.collection) form.append('document_collection', document.collection);
+  if (document?.slug) form.append('document_slug', document.slug);
   return form;
 }
 

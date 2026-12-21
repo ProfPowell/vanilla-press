@@ -44,6 +44,11 @@ describe('pages end to end (scratch site)', () => {
   });
   const publish = (id, body) => api(`/documents/${id}/publish`, { method: 'POST', body });
   const site = (rel) => join(fx.site, rel);
+  const assertManifestPaths = (id, json, html) => {
+    const entry = JSON.parse(readFileSync(site('.vp/manifest.json'), 'utf8')).documents[id];
+    assert.equal(entry?.json, json);
+    assert.equal(entry?.html, html);
+  };
 
   before(async () => {
     fx = makeGitSite();
@@ -99,9 +104,7 @@ describe('pages end to end (scratch site)', () => {
     assert.match(readFileSync(site('src/about/index.html'), 'utf8'), /vp_id: "doc_about001"/);
     assert.ok(existsSync(site('content/pages/about.json')));
     assert.match(readFileSync(site('dist/about/index.html'), 'utf8'), /Body of About\./);
-    const manifest = JSON.parse(readFileSync(site('.vp/manifest.json'), 'utf8'));
-    assert.ok(manifest.documents.doc_about001, JSON.stringify(manifest));
-    assert.match(JSON.stringify(manifest.documents.doc_about001), /about/);
+    assertManifestPaths('doc_about001', 'content/pages/about.json', 'src/about/index.html');
     assert.match(git(fx.remote, 'show', 'main:src/about/index.html'), /vp_id: "doc_about001"/);
   });
 
@@ -116,6 +119,7 @@ describe('pages end to end (scratch site)', () => {
     assert.match(readFileSync(site('src/index.html'), 'utf8'), /vp_id: "doc_home0001"/);
     assert.ok(existsSync(site('content/pages/index.json')));
     assert.ok(!existsSync(site('src/index/index.html')));
+    assertManifestPaths('doc_home0001', 'content/pages/index.json', 'src/index.html');
   });
 
   it('a nested page publishes to src/<address>/index.html', async () => {
@@ -125,6 +129,7 @@ describe('pages end to end (scratch site)', () => {
     assert.match(readFileSync(site('src/node-tutorial/01-setup/index.html'), 'utf8'), /vp_id: "doc_setup001"/);
     assert.ok(existsSync(site('content/pages/node-tutorial--01-setup.json')));
     assert.ok(existsSync(site('dist/node-tutorial/01-setup/index.html')));
+    assertManifestPaths('doc_setup001', 'content/pages/node-tutorial--01-setup.json', 'src/node-tutorial/01-setup/index.html');
   });
 
   it('a page under a friends-only section lands in the friends tree, not the public one', async () => {
@@ -133,6 +138,7 @@ describe('pages end to end (scratch site)', () => {
     assert.equal(res.status, 200, JSON.stringify(res.data));
     assert.equal(res.data.restricted, true);
     assert.equal(res.data.access, 'friends');
+    // The stand-in build decides the tree; Vanilla Press itself is asserted via restricted/access above.
     assert.ok(existsSync(site('src/club/welcome/index.html')));
     assert.ok(existsSync(site('dist/_l/friends/club/welcome/index.html')));
     assert.ok(!existsSync(site('dist/club/welcome/index.html')), 'not in the public tree');

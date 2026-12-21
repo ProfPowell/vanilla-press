@@ -49,7 +49,7 @@ export function publicationRecord({ url, name, description, icon }) {
  * @param {string} o.publicationUri at:// URI of the publication
  * @param {Object} o.doc the page's document ({ meta })
  * @param {string} o.path page path, e.g. /posts/<slug>/
- * @param {string} o.text plain text of the article
+ * @param {string} o.text plain text of the article (cut to 100,000 UTF-8 bytes)
  * @param {Object} [o.coverImage] uploaded blob
  * @param {{ uri: string, cid: string }} [o.postRef] the card / first thread post
  * @param {string} o.now ISO time, used when the post has no date
@@ -68,7 +68,7 @@ export function documentRecord({ publicationUri, doc, path, text, coverImage, po
   if (updated) record.updatedAt = (meta.updated && isoOf(meta.updated)) || isoOf(now);
   const tags = cleanTags(meta.tags);
   if (tags.length) record.tags = tags;
-  record.textContent = text;
+  record.textContent = text == null ? text : clamp(text, Infinity, 100000);
   if (coverImage) record.coverImage = coverImage;
   if (postRef) record.bskyPostRef = postRef;
   return record;

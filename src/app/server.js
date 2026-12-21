@@ -386,7 +386,8 @@ export async function startApp({
         const result = await backup.exclusive(() => writes(() => setPublished({
           site, ws, db, docId, publish: action !== 'unpublish', update: action === 'update',
           confirmAccessWarnings: req.body?.confirmAccessWarnings === true,
-          share: share || null, deleteBluesky: deleteBluesky !== false,
+          share: share || null,
+          deleteBluesky, // missing: setPublished decides by kind (Unpublish deletes, an Update keeps)
           deps: {
             bluesky,
             ensureInstalled: siteProcess.ensureInstalled, runBuild: siteProcess.runBuild,

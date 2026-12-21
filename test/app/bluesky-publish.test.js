@@ -533,7 +533,7 @@ describe('Article records after the first share', () => {
     const share = await shareCard(ws);
     editPost(ws, { access: 'friends' });
     // The answer the Unpublish question sends; its default (ticked) is delete.
-    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deleteBluesky: true, deps: deps({ runner }) });
     assert.equal(res.blueskyNotDeleted, undefined);
     assert.equal(posts().length, 0);
     const after = getShare(db, share.id);
@@ -640,6 +640,57 @@ describe('Article records after the first share', () => {
     assert.equal(docCalls('deleteRecord').length, 0);
     assert.equal(getShare(db, share.id).docStatus, 'linked');
     assert.ok(warned.some((w) => w.includes(other)), warned.join('\n'));
+  });
+
+  test('a second Update of a non-public post keeps the Bluesky posts the owner kept', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    editPost(ws, { access: 'friends' });
+    await setPublished({ ws, db, docId: POST, publish: true, update: true, deleteBluesky: false, deps: deps({ runner }) });
+    assert.equal(getShare(db, share.id).docStatus, 'deleted');
+    assert.equal(posts().length, 1);
+    // The editor asks nothing now (its record is gone already), so no answer comes.
+    editPost(ws, { title: 'Hello again' });
+    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    assert.equal(res.status, 'pushed');
+    assert.equal(posts().length, 1);
+    assert.equal(getShare(db, share.id).status, 'sent');
+  });
+
+  test("Update of a post hidden by its section's access keeps its Bluesky posts (nobody was asked)", async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    write(fx.site, 'config/sections.json', JSON.stringify([{ id: 'members', access: 'friends' }]));
+    const cur = getDocument(db, POST);
+    saveDocument(db, { ...cur, meta: { ...cur.meta, section: 'members' } });
+    await setPublished({ ws, db, docId: NOTE, publish: true, deps: deps({ runner }) });
+    assert.equal(getShare(db, share.id).docStatus, 'deleted');
+    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    assert.equal(res.status, 'pushed');
+    assert.equal(posts().length, 1);
+    assert.equal(getShare(db, share.id).status, 'sent');
+  });
+
+  test('the sweep deletes a reserved record of a dropped or deleted share', async () => {
+    const ws = await setup();
+    const client = await openClient();
+    // A crash after the record was written, before docStatus was saved: it is there, still "reserved".
+    const dropped = createShare(db, { docId: POST, kind: 'card', did: DID, posts: [{ text: 'a', images: [], card: null }] });
+    await client.putRecord({ collection: DOC_COLLECTION, rkey: dropped.docRkey, record: { $type: DOC_COLLECTION, title: 'x' } });
+    updateShare(db, dropped.id, { status: 'dropped' });
+    // Never written: deleting it is a no-op.
+    const deleted = createShare(db, { docId: POST, kind: 'thread', did: DID, posts: [{ text: 'b', images: [], card: null }] });
+    updateShare(db, deleted.id, { status: 'deleted' });
+    assert.equal(getShare(db, dropped.id).docStatus, 'reserved');
+    const res = await sweepDocuments({ db, ws, bsky: { openClient } });
+    assert.deepEqual(res, { deleted: 2 });
+    assert.equal(standin.records.get(docUri(dropped)), undefined);
+    assert.equal(getShare(db, dropped.id).docStatus, 'deleted');
+    assert.equal(getShare(db, deleted.id).docStatus, 'deleted');
+    // A reserved share still to be sent is left alone.
+    const waiting = createShare(db, { docId: POST, kind: 'card', did: DID, posts: [{ text: 'c', images: [], card: null }] });
+    assert.deepEqual(await sweepDocuments({ db, ws, bsky: { openClient } }), { deleted: 0 });
+    assert.equal(getShare(db, waiting.id).docStatus, 'reserved');
   });
 
   test('refreshArticle leaves a share with no record alone', async () => {

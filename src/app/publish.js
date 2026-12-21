@@ -256,9 +256,11 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  *   the post has one), its uris committed, and it is handed to `deps.bluesky.runner` with the live-check
  *   url and expectedText. An Update of a sent short post edits it (edits on, once, within 5 minutes,
  *   same number of parts), else the result has `blueskyNotEdited: true`;
- *   deleteBluesky (unpublish, default true): delete the post's sent Bluesky posts (status deleted);
+ *   deleteBluesky (unpublish: default true; update: default false, only true deletes): delete the post's
+ *   sent Bluesky posts (status deleted);
  *   shares that sent nothing are dropped either way; the result has `blueskyNotDeleted: true` when a delete failed;
- *   the same for an Update of a post with a link card or thread that is no longer public (its own level or its section's);
+ *   the same for an Update of a post with a link card or thread that is no longer public (its own level or its section's),
+ *   except a share whose article record is deleted already (its posts stay; the editor asks nothing then);
  *   deps.bluesky: { openClient, readMedia, editsEnabled: () => boolean, runner? }; without it nothing goes to Bluesky.
  *   A shared post's article record (standard.site) is rewritten on Publish/Update of the public post (refreshArticle),
  *   and every Publish/Update/Unpublish deletes the records of posts that are gone or no longer public, or whose
@@ -282,7 +284,7 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  * @throws {BuildError|PublishRejectedError|Error} git errors propagate (GitConflictError, ...)
  */
 export async function setPublished({
-  ws, db, docId, publish, update = false, confirmAccessWarnings = false, share: shareRequest = null, deleteBluesky = true, deps,
+  ws, db, docId, publish, update = false, confirmAccessWarnings = false, share: shareRequest = null, deleteBluesky: deleteAnswer, deps,
 }) {
   const collectionsConfig = deps.collectionsConfig || {};
   const previous = getDocument(db, docId);
@@ -290,6 +292,8 @@ export async function setPublished({
   const wasPublished = previous.meta.status === 'published';
   if (update && !wasPublished) throw new PublishRejectedError(422, { error: 'This post is not published: use Publish' });
   const kind = !publish ? 'unpublish' : wasPublished ? 'update' : 'publish';
+  // Unpublish deletes the sent Bluesky posts unless told not to; an Update only when the owner said so.
+  const deleteBluesky = kind === 'update' ? deleteAnswer === true : deleteAnswer !== false;
   // Bluesky (publish/update only): a public post, from the account the site archives.
   let shareKind = publish ? (shareRequest && shareRequest.kind) || 'none' : 'none';
   let skippedShare = false;
@@ -445,9 +449,10 @@ export async function setPublished({
       armShare = step.arm;
     } else if (kind === 'update' && documentAccess(ws.siteDir, saved.meta) !== 'public' && activeShare(shares, ['card', 'thread'])) {
       // No longer public: its card or thread goes as on Unpublish (the owner's answer, deleteBluesky);
-      // its article record goes either way (sweepDocuments, below).
-      const long = shares.filter((s) => s.kind === 'card' || s.kind === 'thread');
-      blueskyNotDeleted = (await unpublishStep({ db, shares: long, deleteBluesky, bsky })).notDeleted;
+      // its article record goes either way (sweepDocuments, below). A share whose record is gone
+      // already was decided before (or never asked about: its section changed): its posts stay.
+      const long = shares.filter((s) => (s.kind === 'card' || s.kind === 'thread') && s.docStatus !== 'deleted');
+      if (long.length) blueskyNotDeleted = (await unpublishStep({ db, shares: long, deleteBluesky, bsky })).notDeleted;
     } else if (kind === 'update') {
       // not chosen in the Publish panel: a sent short post is left as it is
       if (activeShare(shares, ['short'])?.status === 'sent') blueskyNotEdited = true;

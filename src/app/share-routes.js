@@ -27,7 +27,7 @@ import { blueskyMessage } from '../bluesky/account.js';
 import { THEME_PATHS, SYNDICATION_PATHS, postPages } from './site-git.js';
 import { themeConflictResolver } from './site-theme.js';
 import { readSiteUrl, publicUrl, shareArticle } from './publish.js';
-import { recordSyndication, ONLY_PUBLIC } from './publish-bluesky.js';
+import { recordSyndication, sweepDocuments, ONLY_PUBLIC } from './publish-bluesky.js';
 
 // The article for a share's standard.site records lives with Publish, which refreshes it too.
 export { shareArticle };
@@ -182,6 +182,13 @@ export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, 
     bluesky.runner.cancel(share.id);
     const dropped = updateShare(db, share.id, { status: 'dropped', armed: false });
     const doc = getDocument(db, share.docId);
+    // Its article record may be on Bluesky already (the send failed after writing it): it goes now.
+    // A failure only warns (sweepDocuments); the drop stands and the next publish tries again.
+    try {
+      await sweepDocuments({ db, ws, bsky: bluesky });
+    } catch (err) {
+      console.warn(`The article record on Bluesky was not deleted: ${blueskyMessage(err)}`);
+    }
     try {
       const status = await commitSite({
         paths: SYNDICATION_PATHS,

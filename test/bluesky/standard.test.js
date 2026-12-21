@@ -106,4 +106,14 @@ describe('standard.site record builders', () => {
     assert.equal([...r.name].length, 500);
     assert.equal([...r.description].length, 3000);
   });
+  it('textContent is clamped to 100,000 UTF-8 bytes without splitting a grapheme', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}'; // 1 grapheme, 25 bytes
+    const text = 'a' + family.repeat(4001); // 100,026 bytes: the last family goes whole
+    const r = documentRecord({ publicationUri: PUB, doc: doc(), path: '/p/', text, now: NOW });
+    const bytes = new TextEncoder().encode(r.textContent).length;
+    assert.ok(bytes <= 100000, `${bytes} bytes`);
+    assert.equal(r.textContent, 'a' + family.repeat(3999));
+    const short = documentRecord({ publicationUri: PUB, doc: doc(), path: '/p/', text: 'Body', now: NOW });
+    assert.equal(short.textContent, 'Body');
+  });
 });

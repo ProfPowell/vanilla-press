@@ -273,8 +273,11 @@ export async function refreshArticle({ db, share: given, doc, bsky, deps }) {
  */
 export async function sweepDocuments({ db, ws, bsky }) {
   const gone = allShares(db).filter((s) => {
-    if (!s.docRkey || !HAS_RECORD.has(s.docStatus)) return false;
-    if (s.status === 'deleted' || s.status === 'dropped') return true;
+    if (!s.docRkey) return false;
+    // A dropped or deleted share's record may be there while still "reserved" (a crash after the
+    // write, before its status was saved); deleting a record that isn't there is a no-op.
+    if (s.status === 'deleted' || s.status === 'dropped') return HAS_RECORD.has(s.docStatus) || s.docStatus === 'reserved';
+    if (!HAS_RECORD.has(s.docStatus)) return false;
     const doc = getDocument(db, s.docId);
     return !doc || documentAccess(ws.siteDir, doc.meta) !== 'public';
   });

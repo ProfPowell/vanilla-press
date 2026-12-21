@@ -203,6 +203,63 @@ describe('share routes', () => {
     assert.equal(git(fx.site, 'rev-parse', 'HEAD'), head);
   });
 
+  test('an Update with no deleteBluesky keeps the Bluesky posts of a post no longer public', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    await clock.advance(10_000);
+    await until(() => withDb((db) => getShare(db, shareId)).docStatus === 'linked');
+    withDb((db) => { const cur = getDocument(db, POST); saveDocument(db, { ...cur, meta: { ...cur.meta, access: 'friends' } }); });
+    const up = await api(site(`/documents/${POST}/update`), { method: 'POST', body: {} });
+    assert.equal(up.status, 200, JSON.stringify(up.data));
+    assert.equal(posts().length, 1);
+    const kept = withDb((db) => getShare(db, shareId));
+    assert.equal(kept.status, 'sent');
+    assert.equal(kept.docStatus, 'deleted');
+    // Unpublish keeps its default: no answer deletes.
+    const gone = await api(site(`/documents/${POST}/unpublish`), { method: 'POST', body: {} });
+    assert.equal(gone.status, 200, JSON.stringify(gone.data));
+    assert.equal(posts().length, 0);
+  });
+
+  test('a Publish of a published post (an Update) with no deleteBluesky keeps its Bluesky posts too', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    await clock.advance(10_000);
+    await until(() => withDb((db) => getShare(db, shareId)).docStatus === 'linked');
+    withDb((db) => { const cur = getDocument(db, POST); saveDocument(db, { ...cur, meta: { ...cur.meta, access: 'friends' } }); });
+    const up = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: {} });
+    assert.equal(up.status, 200, JSON.stringify(up.data));
+    assert.equal(withDb((db) => getDocument(db, POST)).meta.status, 'published');
+    assert.equal(posts().length, 1);
+    assert.equal(withDb((db) => getShare(db, shareId)).status, 'sent');
+  });
+
+  test('drop of a share whose send failed after its article was written deletes the record', async () => {
+    const env = await makeSite();
+    await start(env, { live: () => true });
+    await signIn();
+    standin.failNext('createRecord', { when: (b) => b.collection === 'app.bsky.feed.post' });
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    await clock.advance(10_000);
+    await until(() => withDb((db) => getShare(db, shareId)).status === 'failed');
+    const failed = withDb((db) => getShare(db, shareId));
+    assert.equal(failed.docStatus, 'written');
+    const uri = `at://${DID}/${DOC_COLLECTION}/${failed.docRkey}`;
+    assert.ok(standin.records.get(uri));
+    const dropped = await api(site(`/shares/${shareId}/drop`), { method: 'POST' });
+    assert.equal(dropped.status, 200, JSON.stringify(dropped.data));
+    assert.equal(standin.records.get(uri), undefined);
+    assert.equal(withDb((db) => getShare(db, shareId)).docStatus, 'deleted');
+    assert.equal(posts().length, 0);
+  });
+
   test('a drop whose commit fails still stands, and says why', async () => {
     const env = await makeSite();
     await start(env);

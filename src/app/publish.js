@@ -12,7 +12,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getDocument, saveDocument } from '../store/content.js';
-import { syncDocument, NotOurPageError } from '../sync/to-site.js';
+import { syncDocument, NotOurPageError, takeOverQuestion } from '../sync/to-site.js';
+
+export { takeOverQuestion };
 import { pageAddressProblem } from '../sync/page-addresses.js';
 import { readVpId } from '../sync/front-matter.js';
 import { preflightSave } from '../sync/site-files.js';
@@ -57,15 +59,6 @@ export class PublishRejectedError extends Error {
     this.status = status;
     this.body = body;
   }
-}
-
-/**
- * What Publish asks before replacing a page Vanilla Press didn't write.
- * @param {string} url - Site-relative URL of the page, e.g. `/about/`
- * @returns {string}
- */
-export function takeOverQuestion(url) {
-  return `There's already a page at ${url} that Vanilla Press didn't make. Replace it with this one?`;
 }
 
 /**

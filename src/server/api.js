@@ -25,7 +25,9 @@ import {
 import { validate } from '../schema/validate.js';
 import { validAccess } from '../schema/content-schema.js';
 import { normalizeComponents } from '../components/normalize.js';
-import { syncDocument, unsyncDocument, SyncConflictError } from '../sync/to-site.js';
+import {
+  syncDocument, unsyncDocument, SyncConflictError, NotOurPageError, takeOverQuestion,
+} from '../sync/to-site.js';
 import { reloadFromSite } from '../sync/from-site.js';
 import {
   getCollectionsConfig, preflightSave, writeMediaJson, syncAll,
@@ -159,11 +161,22 @@ export function mountApi(router, db, options) {
 
   /**
    * Respond (and return true) when `candidate` must not be saved: 409 if the
-   * stored version changed on disk, 422 if its sync would be rejected.
+   * stored version changed on disk, 422 if its sync would be rejected. A page
+   * whose HTML target is a page Vanilla Press didn't write is a 409
+   * `{ code: 'take-over', url, error: takeOverQuestion(url) }` unless `takeOver`.
    */
-  function rejectSave(res, candidate) {
+  function rejectSave(res, candidate, { takeOver = false } = {}) {
     if (!ws) return false;
-    const problem = preflightSave(ws, db, candidate, getCollectionsConfig(db));
+    let problem;
+    try {
+      problem = preflightSave(ws, db, candidate, getCollectionsConfig(db), {
+        takeOver, throwNotOurPage: candidate.meta?.collection === 'pages',
+      });
+    } catch (err) {
+      if (!(err instanceof NotOurPageError)) throw err;
+      sendJson(res, 409, { error: takeOverQuestion(err.url), code: 'take-over', url: err.url });
+      return true;
+    }
     if (!problem) return false;
     const { status, ...body } = problem;
     sendJson(res, status, body);
@@ -172,12 +185,13 @@ export function mountApi(router, db, options) {
 
   /**
    * Sync a saved document (preflighted, so failure is unexpected); on
-   * failure respond 422. `previousDoc` is the stored version before the save.
+   * failure respond 422. `previousDoc` is the stored version before the save;
+   * `takeOver` lets it replace a page Vanilla Press didn't write.
    */
-  function syncSaved(res, saved, previousDoc) {
+  function syncSaved(res, saved, previousDoc, { takeOver = false } = {}) {
     if (!ws) return true;
     try {
-      syncDocument(ws, saved, { mediaAlt: mediaAltLookup(db), collectionsConfig: getCollectionsConfig(db), previousDoc });
+      syncDocument(ws, saved, { mediaAlt: mediaAltLookup(db), collectionsConfig: getCollectionsConfig(db), previousDoc, takeOver });
       synced(saved.id, saved.meta);
       return true;
     } catch (err) {
@@ -292,6 +306,10 @@ export function mountApi(router, db, options) {
       sendJson(res, 400, { error: 'Request body required' });
       return;
     }
+    if (body.takeOver !== undefined && typeof body.takeOver !== 'boolean') {
+      sendJson(res, 400, { error: 'takeOver must be true or false' });
+      return;
+    }
 
     const doc = {
       id: req.params.id,
@@ -308,9 +326,10 @@ export function mountApi(router, db, options) {
     }
 
     if (rejectAddress(res, checked, existing)) return;
-    if (rejectSave(res, checked)) return;
+    const takeOver = checked.meta.collection === 'pages' && body.takeOver === true;
+    if (rejectSave(res, checked, { takeOver })) return;
     const saved = saveDocument(db, checked);
-    if (syncSaved(res, saved, existing)) sendJson(res, 200, withNotices(saved, notices, dropped));
+    if (syncSaved(res, saved, existing, { takeOver })) sendJson(res, 200, withNotices(saved, notices, dropped));
   }));
 
   // Replace the stored document with its version on disk (after a 409).

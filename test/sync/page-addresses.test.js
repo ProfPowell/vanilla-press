@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readReservedPaths, reservedPrefixes, addressProblem } from '../../src/sync/page-addresses.js';
+import { readReservedPaths, reservedPrefixes, reservedEntries, addressProblem } from '../../src/sync/page-addresses.js';
 import { catalogPageFolder } from '../../src/catalogs/page-folder.js';
 
 let site;
@@ -49,12 +49,13 @@ describe('reservedPrefixes', () => {
       siteDir: site,
       collectionsConfig: { articles: { path: '/writing/' }, pages: { path: '' } },
       programs: { areas: [{ path: 'demos' }, { path: 'labs' }] },
-      catalogs: [{ slug: 'games' }, { slug: 'paintings', section: 'art' }],
+      catalogs: [{ slug: 'games' }, { slug: 'paintings', section: 'art', items: [{ slug: 'x' }, { slug: 'y' }] }],
     });
-    for (const prefix of ['posts', 'notes', 'writing', 'demos', 'labs', 'collections/games', 'gallery', 'assets', '.well-known']) {
+    for (const prefix of ['posts', 'notes', 'writing', 'demos', 'labs', 'collections/games', 'gallery/x', 'gallery/y', 'assets', '.well-known']) {
       assert.ok(reserved.includes(prefix), `${prefix} in ${reserved.join(', ')}`);
     }
     assert.ok(!reserved.includes(''), 'no empty prefix');
+    assert.ok(!reserved.includes('gallery'), 'a section root stays free for its page');
     assert.ok(reserved.every((r) => !r.startsWith('/') && !r.endsWith('/')));
   });
 
@@ -66,6 +67,16 @@ describe('reservedPrefixes', () => {
   it('a broken programs.json reserves no areas', () => {
     writeConfig('programs.json', '{ nope');
     assert.ok(reservedPrefixes({ siteDir: site }).includes('posts'));
+  });
+});
+
+describe('a catalog in a section', () => {
+  it('reserves its item folders only: the section page and other pages under it stay allowed', () => {
+    const reserved = reservedEntries({ siteDir: site, catalogs: [{ slug: 'paintings', title: 'Paintings', section: 'art', items: [{ slug: 'x' }] }] });
+    assert.equal(addressProblem('art', { reserved }), null);
+    assert.equal(addressProblem('art/other', { reserved }), null);
+    assert.equal(addressProblem('art/x', { reserved }), '"/art/x/" is used by the collection "Paintings": choose another address.');
+    assert.match(addressProblem('art/x/deeper', { reserved }), /"\/art\/x\/"/);
   });
 });
 

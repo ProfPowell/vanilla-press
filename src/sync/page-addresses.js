@@ -14,7 +14,7 @@ import { readSections } from './section-access.js';
 import { readPrograms, SLUG } from '../programs/config.js';
 import { catalogPageFolder } from '../catalogs/page-folder.js';
 import { getCollections } from '../store/content.js';
-import { listCatalogs } from '../store/catalogs.js';
+import { listCatalogs, listItems } from '../store/catalogs.js';
 
 const trimSlashes = (p) => p.replace(/^\/+|\/+$/g, '');
 
@@ -64,7 +64,13 @@ export function reservedEntries({ siteDir, collectionsConfig = {}, programs, cat
     if (area && typeof area.path === 'string' && SLUG.test(area.path)) add(area.path, `the program area "${area.title || area.path}"`);
   }
   const sections = catalogs.length ? readSections(siteDir) : [];
-  for (const catalog of catalogs) add(catalogPageFolder(catalog, sections), `the collection "${catalog.title || catalog.slug}"`);
+  for (const catalog of catalogs) {
+    const folder = catalogPageFolder(catalog, sections);
+    const what = `the collection "${catalog.title || catalog.slug}"`;
+    // In a section the catalog shares the section's folder with its page: only its item folders are taken.
+    if (catalog.section) for (const item of catalog.items || []) add(`${folder}/${item.slug}`, what);
+    else add(folder, what);
+  }
   for (const path of readReservedPaths(siteDir)) add(path, "this site's reserved paths (config/vp.json)");
   return [...out].map(([prefix, what]) => ({ prefix, what }));
 }
@@ -74,9 +80,12 @@ export function reservedEntries({ siteDir, collectionsConfig = {}, programs, cat
  * (no slashes at the ends): every other collection's output folder (posts and
  * notes always, plus each collection in `collectionsConfig` or `collections`),
  * each program area (from `programs`, else `config/programs.json`), each
- * catalog's page folder, and `config/vp.json` `reservedPaths`.
+ * catalog's page folder (for a catalog in a section, only its items' folders
+ * `<section>/<item>`, from `catalog.items`: the section root is the section's page), and
+ * `config/vp.json` `reservedPaths`.
  * @param {{ siteDir: string, collectionsConfig?: Object, programs?: { areas?: Array<{ path: string, title?: string }> },
- *   catalogs?: Array<{ slug: string, title?: string, section?: string|null }>, collections?: string[] }} options
+ *   catalogs?: Array<{ slug: string, title?: string, section?: string|null, items?: Array<{ slug: string }> }>,
+ *   collections?: string[] }} options
  * @returns {string[]}
  */
 export function reservedPrefixes(options) {
@@ -123,9 +132,47 @@ export function addressProblem(slug, { reserved = [], docs = [], selfId } = {}) 
 export function pageAddressProblem(siteDir, db, doc, collectionsConfig = {}) {
   if (doc.meta?.collection !== 'pages') return null;
   const reserved = reservedEntries({
-    siteDir, collectionsConfig, catalogs: listCatalogs(db), collections: getCollections(db),
+    siteDir, collectionsConfig, collections: getCollections(db),
+    catalogs: listCatalogs(db).map((c) => (c.section ? { ...c, items: listItems(db, c.id) } : c)),
   });
   const docs = db.prepare("SELECT id, slug FROM documents WHERE collection = 'pages'").all()
     .map((r) => ({ id: r.id, meta: { collection: 'pages', slug: r.slug } }));
   return addressProblem(doc.meta.slug, { reserved, docs, selfId: doc.id });
+}
+
+/**
+ * The address an item of a catalog in a section would take (`<section folder>/<slug>`)
+ * when a page already has it: the reason to refuse it, or null. Catalogs outside a
+ * section live under `collections/<slug>/`, where pages may not go.
+ * @param {string|null} siteDir
+ * @param {import('better-sqlite3').Database} db
+ * @param {{ slug: string, section?: string|null }} catalog
+ * @param {string} slug - The item's slug
+ * @returns {string|null}
+ */
+export function itemAddressProblem(siteDir, db, catalog, slug) {
+  const address = itemAddress(siteDir, catalog, slug);
+  if (!address) return null;
+  const row = db.prepare("SELECT id FROM documents WHERE collection = 'pages' AND slug = ?").get(address);
+  return row ? `A page already uses /${address}/: choose another address.` : null;
+}
+
+/** `<section folder>/<slug>` for a catalog in a section, else null. */
+function itemAddress(siteDir, catalog, slug) {
+  return catalog.section ? `${catalogPageFolder(catalog, readSections(siteDir))}/${slug}` : null;
+}
+
+/**
+ * The item slugs pages already use in a catalog's section folder (none outside a section).
+ * @param {string|null} siteDir
+ * @param {import('better-sqlite3').Database} db
+ * @param {{ slug: string, section?: string|null }} catalog
+ * @returns {Set<string>}
+ */
+export function pageTakenItemSlugs(siteDir, db, catalog) {
+  const folder = itemAddress(siteDir, catalog, '');
+  if (!folder) return new Set();
+  return new Set(db.prepare("SELECT slug FROM documents WHERE collection = 'pages'").all()
+    .map((r) => r.slug).filter((s) => s.startsWith(folder) && !s.slice(folder.length).includes('/'))
+    .map((s) => s.slice(folder.length)));
 }

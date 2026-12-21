@@ -14,8 +14,9 @@ import { sendJson } from '../server/router.js';
 import { validAccess } from '../schema/content-schema.js';
 import {
   ChoiceInUseError, addChoice, renameChoice, removeChoice, validateDesign, validateItem, isSlug,
-  MAX_CHOICE_LABEL, siblingNamed, parentOf,
+  MAX_CHOICE_LABEL, siblingNamed, parentOf, slugify, uniqueSlug,
 } from '../catalogs/model.js';
+import { itemAddressProblem, pageTakenItemSlugs } from '../sync/page-addresses.js';
 import { TEMPLATES, designFromTemplate } from '../catalogs/templates.js';
 import { AGENCIES } from '../catalogs/grading.js';
 import { removeCatalogFile } from '../sync/catalog-files.js';
@@ -154,6 +155,11 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     if (slug !== undefined && !isSlug(slug)) {
       throw new HttpError(400, 'The address may use only lowercase letters, numbers and single hyphens (like "retro-games").');
     }
+  };
+  /** An item of a catalog in a section may not take an address a page uses (409). */
+  const checkItemAddress = (catalog, slug) => {
+    const problem = slug === undefined ? null : itemAddressProblem(ws?.siteDir ?? null, db, catalog, slug);
+    if (problem) throw new HttpError(409, problem);
   };
   /** A section id (a lowercase id as in config/sections.json), or null for none. */
   const checkSection = (section) => {
@@ -317,6 +323,12 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     const catalog = need(req.params.id);
     const partial = pick(body(req), itemKeys(req));
     checkSlug(partial.slug);
+    checkItemAddress(catalog, partial.slug);
+    // No slug given: from the title, past those the catalog's items and the section's pages use.
+    if (partial.slug === undefined && catalog.section) {
+      const taken = new Set([...listItems(db, catalog.id).map((i) => i.slug), ...pageTakenItemSlugs(ws?.siteDir ?? null, db, catalog)]);
+      partial.slug = uniqueSlug(slugify(partial.title), taken);
+    }
     // The item's own level is stored as given; what it shows at is the higher of that and
     // the collection's (effectiveLevel), so a collection made more public later takes its items along.
     checkAccess(partial.access);
@@ -334,6 +346,7 @@ export function mountCatalogRoutes(router, prefix, { db, ws = null, publishing =
     const cur = needItem(catalog, req.params.itemId);
     const patch = pick(body(req), itemKeys(req));
     checkSlug(patch.slug);
+    if (patch.slug !== cur.slug) checkItemAddress(catalog, patch.slug);
     checkAccess(patch.access);
     const next = { ...cur, ...patch };
     const errors = validateItem(next, catalog.design, { untitledOk: !!lookupKind(catalog) && next.status !== 'published' });

@@ -44,6 +44,27 @@ describe('catalog routes', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('an item in a section may not take an address a page uses', async () => {
+    const cat = (await api('/catalogs', { method: 'POST', body: { title: 'Paintings', template: 'retro-games', section: 'art' } })).data;
+    assert.equal(cat.section, 'art', JSON.stringify(cat));
+    const page = await api('/documents', { method: 'POST', body: { id: 'doc_artpage', meta: { title: 'Sunset', slug: 'art/sunset', collection: 'pages' }, blocks: [] } });
+    assert.equal(page.status, 201, JSON.stringify(page.data));
+
+    const given = await api(`/catalogs/${cat.id}/items`, { method: 'POST', body: { title: 'Sunset', slug: 'sunset' } });
+    assert.equal(given.status, 409, JSON.stringify(given.data));
+    assert.equal(given.data.error, 'A page already uses /art/sunset/: choose another address.');
+    // From the title alone, the item gets the next free address.
+    const fromTitle = await api(`/catalogs/${cat.id}/items`, { method: 'POST', body: { title: 'Sunset' } });
+    assert.equal(fromTitle.status, 201, JSON.stringify(fromTitle.data));
+    assert.equal(fromTitle.data.slug, 'sunset-2');
+    const renamed = await api(`/catalogs/${cat.id}/items/${fromTitle.data.id}`, { method: 'PUT', body: { slug: 'sunset' } });
+    assert.equal(renamed.status, 409, JSON.stringify(renamed.data));
+    assert.equal(renamed.data.error, 'A page already uses /art/sunset/: choose another address.');
+    // Outside a section the items live under /collections/<slug>/: no page there to clash with.
+    const plain = await makeCatalog({ title: 'Plain', template: 'retro-games' });
+    assert.equal((await api(`/catalogs/${plain.id}/items`, { method: 'POST', body: { title: 'Sunset', slug: 'sunset' } })).status, 201);
+  });
+
   it('GET /catalogs/templates lists templates and agencies', async () => {
     const res = await api('/catalogs/templates');
     assert.equal(res.status, 200);

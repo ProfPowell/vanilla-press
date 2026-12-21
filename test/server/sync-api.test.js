@@ -372,6 +372,33 @@ describe('API refuses saves whose sync would be rejected', () => {
     assert.equal((await api('/api/documents/doc_newone1')).status, 404);
   });
 
+  it('renaming a published page onto a hand-written file asks to take over (409), then takes it over', async () => {
+    const page = { meta: { title: 'About', slug: 'about', collection: 'pages', status: 'published', published: '2026-01-02T10:00:00.000Z' }, blocks: [] };
+    const made = await api('/api/documents', { method: 'POST', body: { id: 'doc_pagemove', ...page } });
+    assert.equal(made.status, 201, JSON.stringify(made.data));
+    mkdirSync(at('src/me'), { recursive: true });
+    writeFileSync(at('src/me/index.html'), '<p>hand written</p>\n');
+    const before = snapshot();
+
+    const asked = await api('/api/documents/doc_pagemove', { method: 'PUT', body: { meta: { slug: 'me' } } });
+    assert.equal(asked.status, 409, JSON.stringify(asked.data));
+    assert.deepEqual(asked.data, {
+      code: 'take-over', url: '/me/',
+      error: "There's already a page at /me/ that Vanilla Press didn't make. Replace it with this one?",
+    });
+    assert.deepEqual(snapshot(), before);
+    assert.equal((await api('/api/documents/doc_pagemove')).data.meta.slug, 'about');
+
+    const bad = await api('/api/documents/doc_pagemove', { method: 'PUT', body: { meta: { slug: 'me' }, takeOver: 'yes' } });
+    assert.equal(bad.status, 400, JSON.stringify(bad.data));
+
+    const put = await api('/api/documents/doc_pagemove', { method: 'PUT', body: { meta: { slug: 'me' }, takeOver: true } });
+    assert.equal(put.status, 200, JSON.stringify(put.data));
+    assert.match(readFileSync(at('src/me/index.html'), 'utf8'), /vp_id: "doc_pagemove"/);
+    assert.ok(!existsSync(at('src/about/index.html')));
+    assert.ok(!existsSync(at('content/pages/about.json')));
+  });
+
   it('a normal edit afterwards still saves and syncs', async () => {
     const put = await api(`/api/documents/${id}`, { method: 'PUT', body: { meta: { title: 'Still fine' } } });
     assert.equal(put.status, 200);

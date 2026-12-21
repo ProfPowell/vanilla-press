@@ -50,6 +50,15 @@ export class NotOurPageError extends Error {
   }
 }
 
+/**
+ * What Vanilla Press asks before replacing a page it didn't write.
+ * @param {string} url - Site-relative URL of the page, e.g. `/about/`
+ * @returns {string}
+ */
+export function takeOverQuestion(url) {
+  return `There's already a page at ${url} that Vanilla Press didn't make. Replace it with this one?`;
+}
+
 function fileHash(ws, rel) {
   return sha1(readFileSync(join(ws.siteDir, rel)));
 }

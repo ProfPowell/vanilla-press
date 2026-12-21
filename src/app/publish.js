@@ -116,6 +116,40 @@ export async function readSiteUrl(siteDir) {
 }
 
 /**
+ * The site as its standard.site publication names it: `url` (readSiteUrl),
+ * `name` (siteTitle, else the url's host) and `description` (siteDescription),
+ * from `<site>/config/data.js`, or null when there is no siteUrl. A data
+ * function is never run for the name or description: they are read from an
+ * exported object, or from the function's source when it gives each as one
+ * plain string.
+ * @param {string} siteDir
+ * @returns {Promise<{ url: string, name: string, description?: string }|null>}
+ */
+export async function readSiteInfo(siteDir) {
+  const url = await readSiteUrl(siteDir);
+  if (!url) return null;
+  const file = join(siteDir, 'config', 'data.js');
+  const fields = {};
+  try {
+    const mod = await import(`${pathToFileURL(file).href}?t=${Date.now()}-${Math.random()}`);
+    const exported = mod.default ?? mod;
+    if (typeof exported !== 'function') Object.assign(fields, exported);
+    else {
+      const source = readFileSync(file, 'utf8');
+      for (const key of ['siteTitle', 'siteDescription']) {
+        const literals = [...source.matchAll(new RegExp(`\\b${key}\\s*:\\s*(['"])([^'"\\\\\\n]*)\\1`, 'g'))];
+        if (literals.length === 1) fields[key] = literals[0][2];
+      }
+    }
+  } catch { /* the url alone */ }
+  const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  let host = url;
+  try { host = new URL(url).host; } catch { /* keep the url */ }
+  const description = text(fields.siteDescription);
+  return { url, name: text(fields.siteTitle) || host, ...(description ? { description } : {}) };
+}
+
+/**
  * A page's visible text: scripts, styles, comments and tags removed, whitespace collapsed.
  * @param {string} html
  * @returns {string}

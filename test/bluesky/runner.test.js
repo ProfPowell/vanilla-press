@@ -1,5 +1,8 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { migrate } from '../../src/store/migrate.js';
 import { createShare, getShare, updateShare } from '../../src/bluesky/shares.js';
@@ -13,12 +16,16 @@ const DID = 'did:plc:runnerdid1234567890abcd';
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
 const card = { uri: 'https://example.com/posts/hello/', title: 'Hello', description: '', image: null };
 const noMedia = async () => { throw new Error('no media expected'); };
+const PUB_URI = `at://${DID}/site.standard.publication/3lpubpubpubp2`;
 
 describe('share runner', () => {
   let standin;
   let db;
   let runner;
+  let siteDir;
   afterEach(async () => {
+    if (siteDir) rmSync(siteDir, { recursive: true, force: true });
+    siteDir = null;
     runner?.close();
     runner = null;
     if (standin) await standin.close();
@@ -33,7 +40,16 @@ describe('share runner', () => {
     migrate(db);
     const clock = fakeClock();
     const checks = [];
+    siteDir = mkdtempSync(join(tmpdir(), 'vp-runner-'));
+    mkdirSync(join(siteDir, 'data'));
+    writeFileSync(join(siteDir, 'data', 'syndication.json'), `${JSON.stringify({ bluesky: [], standard: { publication: PUB_URI, documents: [] } }, null, 2)}\n`);
+    const articles = [];
+    const article = async (docId) => {
+      articles.push(docId);
+      return { siteDir, site: { url: 'https://example.com', name: 'Example' }, doc: { meta: { title: 'Hello' }, blocks: [] }, pagePath: '/posts/hello/', text: 'Hello.' };
+    };
     runner = createShareRunner({
+      article,
       db,
       openClient: openClient || (() => createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: standin.fetch })),
       checkLive: async (target) => { checks.push(target); return checkLive(checks.length); },
@@ -46,12 +62,12 @@ describe('share runner', () => {
       ...(shareable ? { shareable } : {}),
     });
     const share = createShare(db, { docId: 'd1', kind: 'card', did: DID, armed: true, posts: [{ text: 'New post', images: [], card }] });
-    return { clock, checks, share };
+    return { clock, checks, share, articles };
   }
   const target = { url: 'https://example.com/posts/hello/', expectedText: '<h1>Hello</h1>' };
 
   it('sends a link card once the page is live', async () => {
-    const { clock, checks, share } = await setup((n) => n >= 2);
+    const { clock, checks, share, articles } = await setup((n) => n >= 2);
     runner.arm(share.id, target);
     await clock.advance(10_000);
     assert.equal(standin.records.size, 0);
@@ -59,12 +75,18 @@ describe('share runner', () => {
     await runner.idle();
     assert.equal(checks.length, 2);
     assert.deepEqual(checks[0], target);
-    assert.equal(standin.records.size, 1);
-    const [record] = standin.records.values();
+    const record = standin.records.get(share.posts[0].uri);
     assert.equal(record.embed.$type, 'app.bsky.embed.external');
     assert.equal(record.embed.external.uri, card.uri);
+    // With its article records: the publication and the linked document.
+    assert.deepEqual(articles, ['d1']);
+    assert.equal(standin.records.size, 3);
+    const doc = standin.records.get(`at://${DID}/site.standard.document/${share.docRkey}`);
+    assert.equal(doc.site, PUB_URI);
+    assert.deepEqual(doc.bskyPostRef, { uri: share.posts[0].uri, cid: getShare(db, share.id).posts[0].cid });
     const done = getShare(db, share.id);
     assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
     assert.equal(done.armed, false);
     assert.equal(clock.pending(), 0);
   });

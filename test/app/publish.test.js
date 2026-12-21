@@ -2,7 +2,7 @@ import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { setPublished, readSiteUrl, checkLive, BuildError, PublishRejectedError, normalizeText, builtPage } from '../../src/app/publish.js';
+import { setPublished, readSiteUrl, readSiteInfo, checkLive, BuildError, PublishRejectedError, normalizeText, builtPage } from '../../src/app/publish.js';
 import * as realGit from '../../src/git/git.js';
 import { ensureInstalled, runBuild } from '../../src/app/site-process.js';
 import { startApp } from '../../src/app/server.js';
@@ -716,6 +716,28 @@ export default async function data() {
     assert.equal(await readSiteUrl(fx.site), 'https://sync.example');
     writeFileSync(file, "export default async function data() { throw new Error('offline'); }\n");
     assert.equal(await readSiteUrl(fx.site), null);
+  });
+
+  test('readSiteInfo names the site for its standard.site publication, never running a data function for it', async () => {
+    fx = makeGitSite({ remote: false });
+    const file = join(fx.site, 'config', 'data.js');
+    writeFileSync(file, "export default { siteUrl: 'https://info.example/', siteTitle: 'Info', siteDescription: 'About it' };\n");
+    assert.deepEqual(await readSiteInfo(fx.site), { url: 'https://info.example/', name: 'Info', description: 'About it' });
+    const marker = join(fx.site, 'ran.txt');
+    writeFileSync(file, `import { writeFileSync } from 'node:fs';
+export default async function data() {
+  writeFileSync(${JSON.stringify(marker)}, 'ran');
+  return { siteUrl: 'https://fn.example', siteTitle: 'From the function', siteDescription: \`computed\` };
+}
+`);
+    // The title is a plain string; the description isn't, so it's left out (and the function never runs).
+    assert.deepEqual(await readSiteInfo(fx.site), { url: 'https://fn.example', name: 'From the function' });
+    assert.equal(existsSync(marker), false, 'the data function was not run');
+    // No title: the url's host.
+    writeFileSync(file, "export default { siteUrl: 'https://host.example/blog' };\n");
+    assert.deepEqual(await readSiteInfo(fx.site), { url: 'https://host.example/blog', name: 'host.example' });
+    writeFileSync(file, 'export default {};\n');
+    assert.equal(await readSiteInfo(fx.site), null);
   });
 
   test('checkLive compares page text', async () => {

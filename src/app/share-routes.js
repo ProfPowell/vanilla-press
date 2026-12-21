@@ -20,12 +20,12 @@ import { ACCEPTED } from '../media/types.js';
 import { GitNotConnectedError } from '../git/git.js';
 import { getShare, pendingShares, sharesForDoc, updateShare } from '../bluesky/shares.js';
 import { sendShare } from '../bluesky/sender.js';
-import { shortPostPlan, linkCardPlan, articleThreadPlan } from '../bluesky/compose.js';
+import { shortPostPlan, linkCardPlan, articleThreadPlan, articleText } from '../bluesky/compose.js';
 import { graphemeCount, findFacets } from '../bluesky/text.js';
 import { blueskyMessage } from '../bluesky/account.js';
 import { THEME_PATHS, SYNDICATION_PATHS, postPages } from './site-git.js';
 import { themeConflictResolver } from './site-theme.js';
-import { readSiteUrl, publicUrl } from './publish.js';
+import { readSiteUrl, readSiteInfo, publicUrl } from './publish.js';
 import { recordSyndication, ONLY_PUBLIC } from './publish-bluesky.js';
 
 /**
@@ -42,6 +42,21 @@ export function mediaReader(mediaDir) {
     if (!type) throw new Error(`${file} is not a picture Bluesky can show.`);
     return { bytes: new Uint8Array(await readFile(join(mediaDir, file))), mimeType: type.mime };
   };
+}
+
+/**
+ * What a shared post's standard.site records say (sender `Article`): the site
+ * from its config, the post, its page path and its plain text. Null when the
+ * site has no siteUrl.
+ * @param {string} siteDir
+ * @param {Object} doc
+ * @param {Object} collectionsConfig
+ * @returns {Promise<import('../bluesky/sender.js').Article|null>}
+ */
+export async function shareArticle(siteDir, doc, collectionsConfig) {
+  const site = await readSiteInfo(siteDir);
+  if (!site) return null;
+  return { siteDir, site, doc, pagePath: postUrlPath(doc, collectionsConfig), text: articleText(doc.blocks || []).text };
 }
 
 export const NO_THUMB_WARNING = "The card's image can't be sent, so the card will go out without one.";

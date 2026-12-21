@@ -1,10 +1,12 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { migrate } from '../../src/store/migrate.js';
 import { createShare, getShare } from '../../src/bluesky/shares.js';
-import { sendShare } from '../../src/bluesky/sender.js';
+import { sendShare, writeArticle } from '../../src/bluesky/sender.js';
 import { fitForBluesky } from '../../src/bluesky/images.js';
 import { createBlueskyClient } from '../../src/bluesky/client.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
@@ -16,26 +18,54 @@ const NOW = () => new Date('2026-12-19T12:00:00.000Z');
 const post = (text, extra = {}) => ({ text, images: [], card: null, ...extra });
 const noMedia = async () => { throw new Error('no media expected'); };
 const keepImage = async (bytes, mimeType) => ({ bytes, mimeType });
+const PUB_RKEY = '3lpubpubpubp2';
+const PUB_URI = `at://${DID}/site.standard.publication/${PUB_RKEY}`;
+
+/** A site folder whose data/syndication.json names `publication` (none when null). */
+function makeSite(publication = PUB_URI) {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-sender-'));
+  mkdirSync(join(dir, 'data'));
+  const standard = publication ? { publication, documents: [] } : { documents: [] };
+  writeFileSync(join(dir, 'data', 'syndication.json'), `${JSON.stringify({ bluesky: [], standard }, null, 2)}\n`);
+  return dir;
+}
+
+/** What a card or thread's standard.site records say. */
+const articleIn = (siteDir, extra = {}) => ({
+  siteDir,
+  site: { url: 'https://example.com/', name: 'Example', description: 'An example site' },
+  doc: { meta: { title: 'Hello' }, blocks: [] },
+  pagePath: '/posts/hello/',
+  text: 'Hello, world.',
+  ...extra,
+});
 
 describe('bluesky sender', () => {
   let standin;
   let db;
+  let siteDir;
   afterEach(async () => {
     if (standin) await standin.close();
     standin = null;
     if (db) db.close();
     db = null;
+    if (siteDir) rmSync(siteDir, { recursive: true, force: true });
+    siteDir = null;
   });
+  const article = () => articleIn(siteDir);
 
   async function setup() {
     standin = await startBlueskyStandin({ handle: HANDLE, did: DID, password: PASSWORD });
     db = new Database(':memory:');
     migrate(db);
+    siteDir = makeSite();
     const client = await createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: standin.fetch });
     return client;
   }
   const record = (p) => standin.records.get(p.uri);
-  const creates = () => standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.repo.createRecord') && c.status === 200);
+  const isPost = (c) => c.body && c.body.collection === 'app.bsky.feed.post';
+  const creates = () => standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.repo.createRecord') && c.status === 200 && isPost(c));
+  const postCount = () => [...standin.records.keys()].filter((u) => u.includes('/app.bsky.feed.post/')).length;
 
   it('sends a thread with reply references and facets', async () => {
     const client = await setup();
@@ -43,7 +73,7 @@ describe('bluesky sender', () => {
       docId: 'd', kind: 'thread', did: DID, armed: true,
       posts: [post('First, see https://example.com/a 1/3'), post('Second 1/3 #notes'), post('Third — café 日本 @tester.test 3/3')],
     });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(done.status, 'sent');
     assert.equal(done.sentAt, '2026-12-19T12:00:00.000Z');
     assert.equal(done.error, null);
@@ -70,23 +100,23 @@ describe('bluesky sender', () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'thread', did: DID, armed: true, posts: [post('one 1/3'), post('two 2/3'), post('three 3/3')] });
     standin.failNext('createRecord', { when: (b) => b.rkey === share.posts[1].rkey });
-    const first = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const first = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(first.status, 'failed');
     assert.ok(first.error);
     assert.ok(first.posts[0].cid);
     assert.equal(first.posts[1].cid, null);
     assert.deepEqual(getShare(db, share.id), first);
-    const second = await sendShare({ db, share: getShare(db, share.id), client, readMedia: noMedia, now: NOW });
+    const second = await sendShare({ db, share: getShare(db, share.id), client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(second.status, 'sent');
     assert.equal(second.error, null);
-    assert.equal(standin.records.size, 3);
+    assert.equal(postCount(), 3);
     assert.equal(creates().length, 3);
     assert.equal(second.posts[0].cid, first.posts[0].cid);
     assert.equal(record(second.posts[1]).reply.root.uri, share.posts[0].uri);
     // A third send has nothing to do.
-    const third = await sendShare({ db, share: second, client, readMedia: noMedia, now: NOW });
+    const third = await sendShare({ db, share: second, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(third.status, 'sent');
-    assert.equal(standin.records.size, 3);
+    assert.equal(postCount(), 3);
   });
 
   it('a post that already exists counts as sent', async () => {
@@ -94,7 +124,7 @@ describe('bluesky sender', () => {
     const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hello')] });
     // As if a send got through but the answer was lost before VP saved it.
     const made = await client.createRecord({ collection: 'app.bsky.feed.post', rkey: share.posts[0].rkey, record: { $type: 'app.bsky.feed.post', text: 'hello', createdAt: NOW().toISOString() } });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(done.status, 'sent');
     assert.equal(done.posts[0].cid, made.cid);
     assert.equal(standin.records.size, 1);
@@ -105,21 +135,21 @@ describe('bluesky sender', () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'thread', did: DID, armed: true, posts: [post('one 1/2'), post('two 2/2')] });
     const [a, b] = await Promise.all([
-      sendShare({ db, share, client, readMedia: noMedia, now: NOW }),
-      sendShare({ db, share, client, readMedia: noMedia, now: NOW }),
+      sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() }),
+      sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() }),
     ]);
     assert.equal(a.status, 'sent');
     assert.deepEqual(b, a);
-    assert.equal(standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.repo.createRecord')).length, 2);
-    assert.equal(standin.records.size, 2);
+    assert.equal(standin.calls.filter((c) => c.path.startsWith('/xrpc/com.atproto.repo.createRecord') && isPost(c)).length, 2);
+    assert.equal(postCount(), 2);
   });
 
   it('starts from the saved share, not the one it was handed', async () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'thread', did: DID, armed: true, posts: [post('one 1/2'), post('two 2/2')] });
-    await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     const before = standin.calls.length;
-    const again = await sendShare({ db, share, client, readMedia: noMedia, now: NOW }); // `share` is stale: no cids
+    const again = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() }); // `share` is stale: no cids
     assert.equal(again.status, 'sent');
     assert.deepEqual(standin.calls.slice(before), []);
   });
@@ -133,7 +163,7 @@ describe('bluesky sender', () => {
     let gets = 0;
     client.getRecord = async (a) => { gets += 1; return gets === 1 ? null : realGet(a); };
     standin.failNext('createRecord', { status: 400, error: 'InvalidRequest' });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(done.status, 'sent');
     assert.equal(done.posts[0].cid, made.cid);
   });
@@ -142,7 +172,7 @@ describe('bluesky sender', () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hello')] });
     standin.failNext('createRecord', { status: 400, error: 'InvalidRequest' });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(done.status, 'failed');
     assert.match(done.error, /InvalidRequest/);
     assert.equal(standin.records.size, 0);
@@ -152,7 +182,7 @@ describe('bluesky sender', () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('cat', { images: [{ src: '/media/cat.png', alt: 'A cat' }] })] });
     await client.createRecord({ collection: 'app.bsky.feed.post', rkey: share.posts[0].rkey, record: { $type: 'app.bsky.feed.post', text: 'cat', createdAt: NOW().toISOString() } });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(done.status, 'sent');
     assert.equal(standin.blobs.size, 0);
   });
@@ -160,7 +190,7 @@ describe('bluesky sender', () => {
   it('an unresolved mention stays plain text', async () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hi @nobody.example and @tester.test')] });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     const r = record(done.posts[0]);
     assert.equal(r.text, 'hi @nobody.example and @tester.test');
     const mentions = (r.facets || []).filter((f) => f.features[0].$type === 'app.bsky.richtext.facet#mention');
@@ -171,7 +201,7 @@ describe('bluesky sender', () => {
   it('a share for another account is not sent', async () => {
     const client = await setup();
     const share = createShare(db, { docId: 'd', kind: 'short', did: 'did:plc:someoneelse0000000000000', armed: true, posts: [post('hi')] });
-    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
     assert.equal(done.status, 'failed');
     assert.match(done.error, /different Bluesky account/);
     assert.equal(standin.records.size, 0);
@@ -188,7 +218,7 @@ describe('bluesky sender', () => {
     const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('a cat', { images: [{ src: '/media/cat.png', alt: 'A cat' }] })] });
     const read = [];
     const readMedia = async (src) => { read.push(src); return { bytes: big, mimeType: 'image/png' }; };
-    const done = await sendShare({ db, share, client, readMedia, fitImage: (b, m) => fitForBluesky(b, m, { run }), now: NOW });
+    const done = await sendShare({ db, share, client, readMedia, fitImage: (b, m) => fitForBluesky(b, m, { run }), now: NOW, article: article() });
     assert.equal(done.status, 'sent');
     assert.deepEqual(read, ['/media/cat.png']);
     assert.equal(runs.length, 1);
@@ -208,7 +238,7 @@ describe('bluesky sender', () => {
       posts: [post('New post', { card }), post('No thumb', { card: { ...card, image: null } })],
     });
     const readMedia = async () => ({ bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/jpeg' });
-    const done = await sendShare({ db, share, client, readMedia, fitImage: keepImage, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia, fitImage: keepImage, now: NOW, article: article() });
     const e1 = record(done.posts[0]).embed;
     assert.equal(e1.$type, 'app.bsky.embed.external');
     assert.equal(e1.external.uri, card.uri);
@@ -224,7 +254,7 @@ describe('bluesky sender', () => {
     const card = { uri: 'https://example.com/posts/x/', title: 'X', description: '', image: 'https://elsewhere.example/x.jpg' };
     const share = createShare(db, { docId: 'd', kind: 'card', did: DID, armed: true, posts: [post('New post', { card })] });
     const readMedia = async () => { throw new Error('Only pictures in your media library can go to Bluesky.'); };
-    const done = await sendShare({ db, share, client, readMedia, fitImage: keepImage, now: NOW });
+    const done = await sendShare({ db, share, client, readMedia, fitImage: keepImage, now: NOW, article: article() });
     assert.equal(done.status, 'sent');
     const embed = record(done.posts[0]).embed;
     assert.equal(embed.$type, 'app.bsky.embed.external');
@@ -260,5 +290,204 @@ describe('fitForBluesky', () => {
   it('gives up when it never fits', async () => {
     const run = async (cmd, args) => { writeFileSync(args[args.indexOf('--out') + 1], new Uint8Array(1_000_001)); };
     await assert.rejects(fitForBluesky(new Uint8Array(2_000_000), 'image/jpeg', { run }), /Image too large for Bluesky/);
+  });
+});
+
+describe('bluesky sender: standard.site records', () => {
+  let standin;
+  let db;
+  let siteDir;
+  afterEach(async () => {
+    if (standin) await standin.close();
+    standin = null;
+    if (db) db.close();
+    db = null;
+    if (siteDir) rmSync(siteDir, { recursive: true, force: true });
+    siteDir = null;
+  });
+
+  async function setup({ publication = PUB_URI } = {}) {
+    standin = await startBlueskyStandin({ handle: HANDLE, did: DID, password: PASSWORD });
+    db = new Database(':memory:');
+    migrate(db);
+    siteDir = makeSite(publication);
+    return createBlueskyClient({ handle: HANDLE, appPassword: PASSWORD, fetch: standin.fetch });
+  }
+  const article = (extra = {}) => articleIn(siteDir, {
+    doc: { meta: { title: 'Hello', description: 'About hello', tags: ['one'], published: '2026-12-01T09:00:00.000Z', image: '/media/x.jpg' }, blocks: [] },
+    ...extra,
+  });
+  const smallImage = async () => ({ bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/jpeg' });
+  const card = { uri: 'https://example.com/posts/hello/', title: 'Hello', description: 'About hello', image: '/media/x.jpg' };
+  const cardShare = () => createShare(db, { docId: 'd', kind: 'card', did: DID, armed: true, posts: [post('New post', { card })] });
+  const docUri = (share) => `at://${DID}/site.standard.document/${share.docRkey}`;
+  /** Successful repo writes, as "op collection". */
+  const writes = () => standin.calls
+    .filter((c) => /repo\.(createRecord|putRecord)/.test(c.path) && c.status === 200)
+    .map((c) => `${c.path.split('.').pop()} ${c.body.collection}`);
+  const standardCalls = () => standin.calls.filter((c) => /site\.standard/.test(c.path) || /site\.standard/.test(JSON.stringify(c.body || '')));
+
+  it('a card share writes publication, document, card, then links the document', async () => {
+    const client = await setup();
+    const share = cardShare();
+    const done = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    assert.equal(done.error, null);
+    assert.deepEqual(writes(), [
+      'createRecord site.standard.publication',
+      'createRecord site.standard.document',
+      'createRecord app.bsky.feed.post',
+      'putRecord site.standard.document',
+    ]);
+    const pub = standin.records.get(PUB_URI);
+    assert.deepEqual(pub, { $type: 'site.standard.publication', url: 'https://example.com', name: 'Example', description: 'An example site', preferences: { showInDiscover: true } });
+    const doc = standin.records.get(docUri(share));
+    assert.equal(doc.site, PUB_URI);
+    assert.equal(doc.title, 'Hello');
+    assert.equal(doc.path, '/posts/hello/');
+    assert.equal(doc.description, 'About hello');
+    assert.equal(doc.publishedAt, '2026-12-01T09:00:00.000Z');
+    assert.deepEqual(doc.tags, ['one']);
+    assert.equal(doc.textContent, 'Hello, world.');
+    assert.equal(doc.coverImage.size, 3);
+    assert.deepEqual(doc.bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+    // The document went out without the ref first.
+    const firstDoc = standin.calls.find((c) => c.path.endsWith('createRecord') && c.body.collection === 'site.standard.document');
+    assert.equal(firstDoc.body.record.bskyPostRef, undefined);
+  });
+
+  it('a thread links its first post', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'thread', did: DID, armed: true, posts: [post('one 1/2', { card: { ...card, image: null } }), post('two 2/2')] });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article({ doc: { meta: { title: 'Hello' }, blocks: [] } }) });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    const doc = standin.records.get(docUri(share));
+    assert.deepEqual(doc.bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+    assert.equal(doc.coverImage, undefined);
+  });
+
+  it('a short share writes no standard records', async () => {
+    const client = await setup();
+    const share = createShare(db, { docId: 'd', kind: 'short', did: DID, armed: true, posts: [post('hello')] });
+    const done = await sendShare({ db, share, client, readMedia: noMedia, now: NOW, article: article() });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'none');
+    assert.deepEqual(standardCalls(), []);
+    assert.equal(standin.records.size, 1);
+  });
+
+  it('a second share does not write a second publication', async () => {
+    const client = await setup();
+    const a = await sendShare({ db, share: cardShare(), client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    const second = createShare(db, { docId: 'd2', kind: 'card', did: DID, armed: true, posts: [post('Another', { card })] });
+    const b = await sendShare({ db, share: second, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article({ pagePath: '/posts/two/' }) });
+    assert.equal(a.docStatus, 'linked');
+    assert.equal(b.docStatus, 'linked');
+    assert.equal(writes().filter((w) => w.endsWith('site.standard.publication')).length, 1);
+    assert.equal(standin.calls.filter((c) => c.path.endsWith('createRecord') && c.body.collection === 'site.standard.publication').length, 1);
+    assert.equal(standin.records.get(docUri(second)).site, PUB_URI);
+    assert.equal([...standin.records.keys()].filter((u) => u.includes('site.standard.publication')).length, 1);
+  });
+
+  it('a failed document write sends no post', async () => {
+    const client = await setup();
+    const share = cardShare();
+    standin.failNext('createRecord', { when: (b) => b.collection === 'site.standard.document' });
+    const done = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'failed');
+    assert.match(done.error, /InternalServerError/);
+    assert.equal(done.posts[0].cid, null);
+    assert.equal(done.docStatus, 'reserved');
+    assert.equal([...standin.records.keys()].filter((u) => u.includes('app.bsky.feed.post')).length, 0);
+    // Sending again writes it and sends the card.
+    const again = await sendShare({ db, share: done, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(again.status, 'sent');
+    assert.equal(again.docStatus, 'linked');
+  });
+
+  it('a failed link leaves the share sent and the article failed', async () => {
+    const client = await setup();
+    const share = cardShare();
+    standin.failNext('putRecord', { when: (b) => b.collection === 'site.standard.document' });
+    const done = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.sentAt, NOW().toISOString());
+    assert.ok(done.posts[0].cid);
+    assert.equal(done.docStatus, 'failed');
+    assert.match(done.error, /InternalServerError/);
+    assert.equal(standin.records.get(docUri(share)).bskyPostRef, undefined);
+  });
+
+  it('sending again after a crash makes no duplicates', async () => {
+    const client = await setup();
+    const share = cardShare();
+    // A send wrote both records, then VP quit before saving anything.
+    await client.createRecord({ collection: 'site.standard.publication', rkey: PUB_RKEY, record: { $type: 'site.standard.publication', url: 'https://example.com', name: 'Example' } });
+    await client.createRecord({ collection: 'site.standard.document', rkey: share.docRkey, record: { $type: 'site.standard.document', site: PUB_URI, title: 'Hello', path: '/posts/hello/', publishedAt: NOW().toISOString() } });
+    const before = standin.calls.length;
+    const done = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    const later = standin.calls.slice(before);
+    assert.deepEqual(later.filter((c) => c.path.endsWith('createRecord')).map((c) => c.body.collection), ['app.bsky.feed.post']);
+    assert.equal(standin.records.size, 3);
+    assert.deepEqual(standin.records.get(docUri(share)).bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+  });
+
+  it('writeArticle retries only the record', async () => {
+    const client = await setup();
+    const share = cardShare();
+    standin.failNext('putRecord', { when: (b) => b.collection === 'site.standard.document' });
+    const failed = await sendShare({ db, share, client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(failed.docStatus, 'failed');
+    const before = standin.calls.length;
+    const done = await writeArticle({ db, share: failed, client, deps: { readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() } });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    assert.equal(done.error, null);
+    const later = standin.calls.slice(before);
+    const touchesPosts = (c) => (c.body && c.body.collection === 'app.bsky.feed.post') || c.path.includes('collection=app.bsky.feed.post');
+    assert.deepEqual(later.filter(touchesPosts), []);
+    assert.deepEqual(later.filter((c) => /createRecord|deleteRecord/.test(c.path)), []);
+    assert.deepEqual(standin.records.get(docUri(share)).bskyPostRef, { uri: done.posts[0].uri, cid: done.posts[0].cid });
+  });
+
+  it('cover image over 1 MB that won\'t fit is left out', async () => {
+    const client = await setup();
+    const share = cardShare();
+    const big = async () => ({ bytes: new Uint8Array(2_000_000), mimeType: 'image/jpeg' });
+    const run = async (cmd, args) => { writeFileSync(args[args.indexOf('--out') + 1], new Uint8Array(1_000_001)); };
+    const done = await sendShare({ db, share, client, readMedia: big, fitImage: (b, m) => fitForBluesky(b, m, { run }), now: NOW, article: article() });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.docStatus, 'linked');
+    const doc = standin.records.get(docUri(share));
+    assert.equal(doc.coverImage, undefined);
+    assert.equal(standin.blobs.size, 0);
+  });
+
+  it('a site file with no publication fails the share and sends nothing', async () => {
+    const client = await setup({ publication: null });
+    const done = await sendShare({ db, share: cardShare(), client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'failed');
+    assert.match(done.error, /no standard\.site publication/);
+    assert.equal(standin.records.size, 0);
+  });
+
+  it('a publication in another account fails the share and sends nothing', async () => {
+    const client = await setup({ publication: `at://did:plc:someoneelse0000000000000/site.standard.publication/${PUB_RKEY}` });
+    const done = await sendShare({ db, share: cardShare(), client, readMedia: smallImage, fitImage: keepImage, now: NOW, article: article() });
+    assert.equal(done.status, 'failed');
+    assert.match(done.error, /different Bluesky account/);
+    assert.equal(standin.records.size, 0);
+  });
+
+  it('a card sent without the article details fails and sends nothing', async () => {
+    const client = await setup();
+    const done = await sendShare({ db, share: cardShare(), client, readMedia: smallImage, fitImage: keepImage, now: NOW });
+    assert.equal(done.status, 'failed');
+    assert.match(done.error, /article/);
+    assert.equal(standin.records.size, 0);
   });
 });

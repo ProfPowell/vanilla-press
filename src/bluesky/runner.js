@@ -25,11 +25,13 @@ const WAITING = new Set(['reserved', 'failed']);
  *   setTimer?: (fn: () => any, ms: number) => any, clearTimer?: (h: any) => void, now?: () => number,
  *   onSent?: (share: import('./shares.js').Share) => void,
  *   shareable?: (docId: string) => boolean,
- * }} opts - shareable: whether the document is still published and public, checked right before sending
+ *   article?: (docId: string) => Promise<import('./sender.js').Article|null>,
+ * }} opts - shareable: whether the document is still published and public, checked right before sending;
+ *   article: what the card or thread's standard.site records say, read right before sending
  */
 export function createShareRunner({
   db, openClient, checkLive, readMedia, intervalMs = 10_000, maxMs = 300_000,
-  setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, onSent = () => {}, shareable = () => true,
+  setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, onSent = () => {}, shareable = () => true, article = async () => null,
 }) {
   /** shareId -> { timer, until, target } */
   const waits = new Map();
@@ -70,7 +72,7 @@ export function createShareRunner({
     }
     try {
       const client = await openClient();
-      await sendShare({ db, share, client, readMedia });
+      await sendShare({ db, share, client, readMedia, article: (await article(share.docId)) || undefined });
     } catch (err) {
       // Dropped (or sent) meanwhile: keep what it is now.
       const latest = getShare(db, id);

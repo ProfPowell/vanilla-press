@@ -28,7 +28,7 @@ import { mountProgramRoutes } from './program-routes.js';
 import { mountSocialRoutes } from './social-routes.js';
 import { mountCatalogRoutes } from './catalog-routes.js';
 import { mountServiceRoutes } from './service-routes.js';
-import { mountShareRoutes, mediaReader } from './share-routes.js';
+import { mountShareRoutes, mediaReader, shareArticle } from './share-routes.js';
 import { createShareRunner } from '../bluesky/runner.js';
 import { disarmAll } from '../bluesky/shares.js';
 import { openBlueskyClient, blueskyAccount, blueskyEditsEnabled } from '../bluesky/account.js';
@@ -278,8 +278,12 @@ export async function startApp({
         const doc = getDocument(db, docId);
         return Boolean(doc && doc.meta.status === 'published' && documentAccess(ws.siteDir, doc.meta) === 'public');
       };
+      const article = async (docId) => {
+        const doc = getDocument(db, docId);
+        return doc ? shareArticle(ws.siteDir, doc, getCollectionsConfig(db)) : null;
+      };
       const runner = createShareRunner({
-        db, openClient, readMedia, shareable,
+        db, openClient, readMedia, shareable, article,
         checkLive: (target) => (blueskyOptions.checkLive || checkLive)({ ...target, fetch: fetchImpl }),
         ...(blueskyOptions.intervalMs ? { intervalMs: blueskyOptions.intervalMs } : {}),
         ...(blueskyOptions.maxMs ? { maxMs: blueskyOptions.maxMs } : {}),

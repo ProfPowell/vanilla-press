@@ -14,6 +14,7 @@ import { sharesForDoc, getShare, createShare, updateShare } from '../../src/blue
 import { sendShare } from '../../src/bluesky/sender.js';
 import { unpublishStep, recordSyndication } from '../../src/app/publish-bluesky.js';
 import { createShareRunner } from '../../src/bluesky/runner.js';
+import { shareArticle } from '../../src/app/share-routes.js';
 import { createBlueskyClient } from '../../src/bluesky/client.js';
 import { startBlueskyStandin } from '../fixtures/bluesky-standin.js';
 import { makeGitSite, fakeClock, git, write } from './git-site-fixture.js';
@@ -149,6 +150,7 @@ describe('Bluesky at Publish', () => {
     targets = [];
     runner = createShareRunner({
       db, openClient, readMedia: noMedia,
+      article: async (docId) => shareArticle(fx.site, getDocument(db, docId), {}),
       checkLive: async (t) => { checks += 1; targets.push(t); return liveOn(checks); },
       setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now,
     });
@@ -235,7 +237,19 @@ describe('Bluesky at Publish', () => {
     assert.equal(sent[0].embed.$type, 'app.bsky.embed.external');
     assert.equal(sent[0].embed.external.uri, 'https://example.com/posts/hello/');
     assert.equal(sent[0].embed.external.title, 'Hello');
-    assert.equal(sharesForDoc(db, POST)[0].status, 'sent');
+    const [share] = sharesForDoc(db, POST);
+    assert.equal(share.status, 'sent');
+    // Its article record: in the publication the publish commit named, linked to the card.
+    assert.equal(share.docStatus, 'linked');
+    const { standard } = JSON.parse(readFileSync(join(fx.site, 'data', 'syndication.json'), 'utf8'));
+    const doc = standin.records.get(`at://${DID}/site.standard.document/${share.docRkey}`);
+    assert.equal(doc.site, standard.publication);
+    assert.equal(doc.path, '/posts/hello/');
+    assert.equal(doc.title, 'Hello');
+    assert.equal(doc.description, 'A first post');
+    assert.equal(doc.textContent, 'A long article.');
+    assert.deepEqual(doc.bskyPostRef, { uri: share.posts[0].uri, cid: share.posts[0].cid });
+    assert.equal(standin.records.get(standard.publication).url, 'https://example.com');
   });
 
   test('an Update does not make a second share for a post that has one', async () => {
@@ -398,7 +412,8 @@ describe('Bluesky at Publish', () => {
     await setup();
     const client = await openClient();
     const made = createShare(db, { docId: POST, kind: 'thread', did: DID, armed: true, posts: [{ text: 'One', images: [], card: null }] });
-    const sent = await sendShare({ db, share: made, client, readMedia: noMedia });
+    write(fx.site, 'data/syndication.json', JSON.stringify({ bluesky: [], standard: { publication: `at://${DID}/site.standard.publication/3lpubpubpubp2`, documents: [] } }));
+    const sent = await sendShare({ db, share: made, client, readMedia: noMedia, article: await shareArticle(fx.site, getDocument(db, POST), {}) });
     assert.equal(posts().length, 1);
     const dropped = updateShare(db, sent.id, { status: 'dropped', armed: false }); // dropped before Drop refused it
     const res = await unpublishStep({ db, shares: [dropped], deleteBluesky: true, bsky: { openClient, runner: null } });

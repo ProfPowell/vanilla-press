@@ -1,6 +1,6 @@
 /**
  * Addresses a page may not take: invalid ones, those under a folder the site
- * generates from something else (another collection, a program area, a
+ * generates from something else (Cook's own src/ folders, another collection, a program area, a
  * catalog, or the site's own `config/vp.json` `reservedPaths`), and those
  * another page already uses. Applies to the `pages` collection only.
  *
@@ -9,7 +9,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectionOutput, isValidAddress, pageAddress } from './paths.js';
+import { collectionOutput, isValidAddress, pageAddress, RESERVED_COLLECTIONS } from './paths.js';
 import { readSections } from './section-access.js';
 import { readPrograms, SLUG } from '../programs/config.js';
 import { catalogPageFolder } from '../catalogs/page-folder.js';
@@ -56,6 +56,7 @@ export function reservedEntries({ siteDir, collectionsConfig = {}, programs, cat
     const p = typeof prefix === 'string' ? trimSlashes(prefix) : '';
     if (p && !out.has(p)) out.set(p, what);
   };
+  for (const name of RESERVED_COLLECTIONS) add(name, `the site's ${name} folder`);
   const names = new Set(['posts', 'notes', ...Object.keys(collectionsConfig || {}), ...collections]);
   names.delete('pages');
   for (const name of names) add(collectionOutput(name, collectionsConfig).path, `the ${name} collection`);
@@ -77,7 +78,7 @@ export function reservedEntries({ siteDir, collectionsConfig = {}, programs, cat
 
 /**
  * The folder prefixes a page's address may not be at or under, normalized
- * (no slashes at the ends): every other collection's output folder (posts and
+ * (no slashes at the ends): Cook's own src/ folders (RESERVED_COLLECTIONS), every other collection's output folder (posts and
  * notes always, plus each collection in `collectionsConfig` or `collections`),
  * each program area (from `programs`, else `config/programs.json`), each
  * catalog's page folder (for a catalog in a section, only its items' folders

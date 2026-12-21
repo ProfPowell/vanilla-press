@@ -59,6 +59,15 @@ describe('reservedPrefixes', () => {
     assert.ok(reserved.every((r) => !r.startsWith('/') && !r.endsWith('/')));
   });
 
+  it("reserves Cook's own src/ folders (layouts, includes, components, media, assets, catalogs) (I3)", () => {
+    const reserved = reservedEntries({ siteDir: site });
+    for (const name of ['layouts', 'includes', 'components', 'media', 'assets', 'catalogs']) {
+      assert.ok(reserved.some((e) => e.prefix === name), `${name} in ${reserved.map((e) => e.prefix).join(', ')}`);
+      assert.match(addressProblem(`${name}/x`, { reserved }), new RegExp(`"/${name}/" is used by `));
+    }
+    assert.equal(addressProblem('layouts-guide', { reserved }), null);
+  });
+
   it('reads program areas from config/programs.json when not given', () => {
     writeConfig('programs.json', { areas: [{ path: 'demos' }], programs: [] });
     assert.ok(reservedPrefixes({ siteDir: site }).includes('demos'));

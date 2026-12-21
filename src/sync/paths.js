@@ -45,6 +45,12 @@ export function isValidAddress(slug) {
 }
 
 /**
+ * Folders of Cook's own in src/ (and VP's catalogs): no collection may be named one,
+ * and no page may be at or under one.
+ */
+export const RESERVED_COLLECTIONS = new Set(['layouts', 'includes', 'components', 'media', 'assets', 'catalogs']);
+
+/**
  * The address a page slug is served at, without slashes at the ends:
  * `index` gives `''`.
  * @param {string} slug

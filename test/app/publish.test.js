@@ -1002,6 +1002,84 @@ describe('app routes', () => {
     assert.match(res.data.error, /not published/);
   });
 
+  /** Create a draft page through the API. */
+  const createPage = async (slug, id = 'doc_about001') => api(`/api/sites/${siteId}/documents`, {
+    method: 'POST', body: { id, meta: { title: 'About', slug, collection: 'pages' }, blocks: [{ type: 'paragraph', children: [{ type: 'text', value: 'About me.' }] }] },
+  });
+
+  test('publishing a page over a hand-written file asks first (409), then takes it over', async () => {
+    await open();
+    write(fx.site, 'src/about/index.html', '<h1>Hand-written about</h1>\n');
+    git(fx.site, 'add', 'src/about/index.html');
+    git(fx.site, 'commit', '-m', 'hand-written about');
+    git(fx.site, 'push');
+    assert.equal((await createPage('about')).status, 201);
+    await api(`/api/sites/${siteId}/backup`, { method: 'POST' });
+    const headBefore = git(fx.site, 'rev-parse', 'HEAD');
+    const jsonBefore = readFileSync(join(fx.site, 'content/pages/about.json'), 'utf8');
+
+    const asked = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST' });
+    assert.equal(asked.status, 409, JSON.stringify(asked.data));
+    assert.deepEqual(asked.data, {
+      code: 'take-over', url: '/about/',
+      error: "There's already a page at /about/ that Vanilla Press didn't make. Replace it with this one?",
+    });
+    // Nothing written: the hand-written page, the JSON, the stored status and HEAD are as they were.
+    assert.equal(readFileSync(join(fx.site, 'src/about/index.html'), 'utf8'), '<h1>Hand-written about</h1>\n');
+    assert.equal(readFileSync(join(fx.site, 'content/pages/about.json'), 'utf8'), jsonBefore);
+    assert.equal((await api(`/api/sites/${siteId}/documents/doc_about001`)).data.meta.status, 'draft');
+    assert.equal(git(fx.site, 'rev-parse', 'HEAD'), headBefore);
+
+    const bad = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST', body: { takeOver: 'yes' } });
+    assert.equal(bad.status, 400, JSON.stringify(bad.data));
+
+    const res = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST', body: { takeOver: true } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.data.url, 'https://example.com/about/');
+    assert.match(readFileSync(join(fx.site, 'src/about/index.html'), 'utf8'), /vp_id: "doc_about001"/);
+    assert.match(remoteShow('src/about/index.html'), /vp_id: "doc_about001"/);
+  });
+
+  test('a take over whose build fails puts the hand-written page back', async () => {
+    await open();
+    write(fx.site, 'src/about/index.html', '<h1>Hand-written about</h1>\n');
+    assert.equal((await createPage('about')).status, 201);
+    write(fx.site, 'build.js', BUILD_FAIL);
+    const res = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST', body: { takeOver: true } });
+    assert.equal(res.status, 422, JSON.stringify(res.data));
+    assert.equal(readFileSync(join(fx.site, 'src/about/index.html'), 'utf8'), '<h1>Hand-written about</h1>\n');
+    assert.equal((await api(`/api/sites/${siteId}/documents/doc_about001`)).data.meta.status, 'draft');
+  });
+
+  test('saving a page at a reserved or taken address is a 400 with the reason', async () => {
+    await open();
+    write(fx.site, 'config/vp.json', JSON.stringify({ reservedPaths: ['notes/'] }));
+    const reserved = await createPage('notes/today');
+    assert.equal(reserved.status, 400, JSON.stringify(reserved.data));
+    assert.match(reserved.data.error, /^"\/notes\/" is used by .*: choose another address\.$/);
+    const posts = await createPage('posts');
+    assert.equal(posts.status, 400, JSON.stringify(posts.data));
+    assert.match(posts.data.error, /"\/posts\/"/);
+    assert.equal((await createPage('about')).status, 201);
+    const taken = await createPage('about', 'doc_about002');
+    assert.equal(taken.status, 400, JSON.stringify(taken.data));
+    assert.equal(taken.data.error, 'Another page already uses /about/.');
+    const moved = await api(`/api/sites/${siteId}/documents/doc_about001`, { method: 'PUT', body: { meta: { slug: 'notes' } } });
+    assert.equal(moved.status, 400, JSON.stringify(moved.data));
+    assert.equal((await api(`/api/sites/${siteId}/documents/doc_about001`, { method: 'PUT', body: { meta: { title: 'About me' } } })).status, 200);
+    assert.ok(!existsSync(join(fx.site, 'content/pages/notes--today.json')));
+  });
+
+  test('publishing a page whose address became reserved is a 400', async () => {
+    await open();
+    assert.equal((await createPage('about')).status, 201);
+    write(fx.site, 'config/vp.json', JSON.stringify({ reservedPaths: ['about'] }));
+    const res = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST' });
+    assert.equal(res.status, 400, JSON.stringify(res.data));
+    assert.match(res.data.error, /"\/about\/" is used by/);
+    assert.ok(!existsSync(join(fx.site, 'src/about/index.html')));
+  });
+
   test('live check after Update compares with the page that Update built, even if dist changes later', async () => {
     let body = '';
     await open({ fetchImpl: async () => new Response(body, { status: 200 }) });

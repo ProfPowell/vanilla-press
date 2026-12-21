@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveWorkspace } from '../../src/workspace/workspace.js';
 import {
   syncDocument, unsyncDocument, changedOnDisk, recordSynced, readManifest, writeManifest, SyncConflictError, checkSync,
+  NotOurPageError,
 } from '../../src/sync/to-site.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -533,5 +534,49 @@ describe('page addresses', () => {
     assert.ok(existsSync(p('src/about/index.html')));
     assert.ok(!existsSync(p('src/about.html')));
     assert.deepEqual(res.removed, ['src/about.html']);
+  });
+});
+
+describe('take over', () => {
+  const page = (slug, id = 'doc_page01') => ({ ...mk(fixture('simple-post.json'), { collection: 'pages', slug, status: 'published' }), id });
+  const handWritten = () => {
+    mkdirSync(p('src/about'), { recursive: true });
+    writeFileSync(p('src/about/index.html'), '<p>hand written</p>\n');
+  };
+
+  it('a hand-written target throws NotOurPageError with its path and URL', () => {
+    handWritten();
+    assert.throws(() => checkSync(ws, page('about'), {}), (e) => e instanceof NotOurPageError &&
+      e.path === 'src/about/index.html' && e.url === '/about/' && /not written by Vanilla Press/.test(e.message));
+    assert.equal(readFileSync(p('src/about/index.html'), 'utf8'), '<p>hand written</p>\n');
+  });
+
+  it('with takeOver the check passes and syncDocument overwrites the file', () => {
+    handWritten();
+    const doc = page('about');
+    assert.equal(checkSync(ws, doc, { takeOver: true }), undefined);
+    const res = syncDocument(ws, doc, { takeOver: true });
+    assert.ok(res.written.includes('src/about/index.html'));
+    assert.match(readFileSync(p('src/about/index.html'), 'utf8'), new RegExp(`vp_id: "${doc.id}"`));
+  });
+
+  it('takeOver never covers a page another document owns', () => {
+    // Another document's page at the same path (e.g. a post whose collection writes there).
+    mkdirSync(p('src/about'), { recursive: true });
+    writeFileSync(p('src/about/index.html'), '---\nvp_id: "doc_owner01"\n---\n<p>owned</p>\n');
+    assert.throws(() => checkSync(ws, page('about', 'doc_page01'), { takeOver: true }), /already used by document doc_owner01/);
+    assert.throws(() => syncDocument(ws, page('about', 'doc_page01'), { takeOver: true }), /already used by document doc_owner01/);
+    assert.match(readFileSync(p('src/about/index.html'), 'utf8'), /owned/);
+  });
+
+  it('moving a page under its old address', () => {
+    const doc = page('about');
+    syncDocument(ws, doc, {});
+    const moved = page('about/me');
+    const res = syncDocument(ws, moved, { previousDoc: doc });
+    assert.ok(existsSync(p('src/about/me/index.html')));
+    assert.ok(!existsSync(p('src/about/index.html')));
+    assert.ok(res.removed.includes('src/about/index.html'));
+    assert.match(readFileSync(p('src/about/me/index.html'), 'utf8'), new RegExp(`vp_id: "${doc.id}"`));
   });
 });

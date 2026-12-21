@@ -375,17 +375,19 @@ export async function startApp({
     const expected = new Map();
     const publishRoute = (action) => async (req, res) => {
       const docId = req.params.id;
-      const { share, deleteBluesky } = req.body || {};
+      const { share, deleteBluesky, takeOver } = req.body || {};
       const badShare = share !== undefined && share !== null && (typeof share !== 'object' || Array.isArray(share) ||
         (share.text !== undefined && typeof share.text !== 'string'));
-      if (badShare || (deleteBluesky !== undefined && typeof deleteBluesky !== 'boolean')) {
-        return sendJson(res, 400, { error: 'Expected { share?: { kind, text?, later? }, deleteBluesky?: boolean }' });
+      const notBoolean = (v) => v !== undefined && typeof v !== 'boolean';
+      if (badShare || notBoolean(deleteBluesky) || notBoolean(takeOver)) {
+        return sendJson(res, 400, { error: 'Expected { share?: { kind, text?, later? }, deleteBluesky?: boolean, takeOver?: boolean }' });
       }
       try {
         // Document writes wait (Ruling O): nothing changes between the build check and the commit.
         const result = await backup.exclusive(() => writes(() => setPublished({
           site, ws, db, docId, publish: action !== 'unpublish', update: action === 'update',
           confirmAccessWarnings: req.body?.confirmAccessWarnings === true,
+          takeOver: takeOver === true,
           share: share || null,
           deleteBluesky, // missing: setPublished decides by kind (Unpublish deletes, an Update keeps)
           deps: {

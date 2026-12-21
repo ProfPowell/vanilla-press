@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { getConfig } from '../store/config.js';
 import { getDocument } from '../store/content.js';
 import {
-  syncDocument, checkSync, changedOnDisk, SyncConflictError, readManifest, writeFileAtomic,
+  syncDocument, checkSync, changedOnDisk, SyncConflictError, NotOurPageError, readManifest, writeFileAtomic,
 } from './to-site.js';
 import { outputPaths } from './paths.js';
 import { normalizeCredit } from '../media/credit.js';
@@ -60,9 +60,12 @@ export function getCollectionsConfig(db) {
  * @param {import('better-sqlite3').Database} db
  * @param {Object} candidate - The document exactly as it would be saved
  * @param {Object} collectionsConfig
+ * @param {{ takeOver?: boolean, throwNotOurPage?: boolean }} [options] - takeOver: a hand-written HTML target may be
+ *   replaced (checkSync); throwNotOurPage: a NotOurPageError is thrown, for the caller to ask, instead of a 422
  * @returns {null | { status: 409|422, error: string, path?: string }}
+ * @throws {NotOurPageError} with throwNotOurPage, when the HTML target is a page Vanilla Press didn't write
  */
-export function preflightSave(ws, db, candidate, collectionsConfig) {
+export function preflightSave(ws, db, candidate, collectionsConfig, { takeOver = false, throwNotOurPage = false } = {}) {
   const manifest = readManifest(ws); // a corrupt manifest throws: unexpected, not a rejected save
   const existing = getDocument(db, candidate.id);
   if (existing) {
@@ -74,8 +77,9 @@ export function preflightSave(ws, db, candidate, collectionsConfig) {
     }
   }
   try {
-    checkSync(ws, candidate, { collectionsConfig, previousDoc: existing });
+    checkSync(ws, candidate, { collectionsConfig, previousDoc: existing, takeOver });
   } catch (err) {
+    if (throwNotOurPage && err instanceof NotOurPageError) throw err;
     return { status: 422, error: `Not saved: ${err.message}` };
   }
   return null;

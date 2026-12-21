@@ -31,6 +31,7 @@ import {
   getCollectionsConfig, preflightSave, writeMediaJson, syncAll,
 } from '../sync/site-files.js';
 import { writeFileAtomic } from '../sync/atomic-write.js';
+import { pageAddressProblem } from '../sync/page-addresses.js';
 import { readSections, documentAccess } from '../sync/section-access.js';
 import { higherAccess } from '../access/levels.js';
 import { isMissing, MEDIA_FIELDS } from '../sync/media-library.js';
@@ -141,6 +142,20 @@ export function mountApi(router, db, options) {
   }
   const ws = options.workspace?.syncEnabled ? options.workspace : null;
   const mediaDir = ws ? ws.mediaDir : options.mediaDir;
+
+  /**
+   * Respond 400 (and return true) when `candidate` is a page taking an address it
+   * may not have (pageAddressProblem). Only a new address is checked, so a page
+   * whose address became reserved later still saves (Publish refuses it).
+   */
+  function rejectAddress(res, candidate, existing) {
+    if (!ws || candidate.meta?.collection !== 'pages') return false;
+    if (existing?.meta.collection === 'pages' && existing.meta.slug === candidate.meta.slug) return false;
+    const error = pageAddressProblem(ws.siteDir, db, candidate, getCollectionsConfig(db));
+    if (!error) return false;
+    sendJson(res, 400, { error });
+    return true;
+  }
 
   /**
    * Respond (and return true) when `candidate` must not be saved: 409 if the
@@ -259,6 +274,7 @@ export function mountApi(router, db, options) {
     }
 
     const previous = ws ? existing : null;
+    if (rejectAddress(res, checked, existing)) return;
     if (rejectSave(res, checked)) return;
     const saved = saveDocument(db, checked);
     if (syncSaved(res, saved, previous)) sendJson(res, 201, withNotices(saved, notices, dropped));
@@ -291,6 +307,7 @@ export function mountApi(router, db, options) {
       return;
     }
 
+    if (rejectAddress(res, checked, existing)) return;
     if (rejectSave(res, checked)) return;
     const saved = saveDocument(db, checked);
     if (syncSaved(res, saved, existing)) sendJson(res, 200, withNotices(saved, notices, dropped));

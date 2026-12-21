@@ -16,7 +16,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync } from 'node:f
 import { dirname, join, sep } from 'node:path';
 import { render, renderRegions } from '../renderers/html.js';
 import { frontMatter, readVpId } from './front-matter.js';
-import { collectionOutput, outputPaths, isValidAddress } from './paths.js';
+import { collectionOutput, outputPaths, postUrlPath, isValidAddress } from './paths.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { readManifest, writeManifest, sha1 } from './manifest.js';
 
@@ -30,6 +30,23 @@ export class SyncConflictError extends Error {
     super(`${path} changed on disk`);
     this.name = 'SyncConflictError';
     this.path = path;
+  }
+}
+
+/**
+ * Thrown when a document's HTML target exists but Vanilla Press didn't write
+ * it (no `vp_id`); a sync with `takeOver` replaces it.
+ */
+export class NotOurPageError extends Error {
+  /**
+   * @param {string} path - Site-relative path of the HTML file
+   * @param {string} url - Site-relative URL of the page, e.g. `/about/`
+   */
+  constructor(path, url) {
+    super(`Refusing to overwrite ${path}: not written by Vanilla Press`);
+    this.name = 'NotOurPageError';
+    this.path = path;
+    this.url = url;
   }
 }
 
@@ -178,15 +195,18 @@ function removeFile(ws, rel, removed) {
  * Every check syncDocument makes before its first write: valid
  * slug/collection (not a reserved name) and output path; the target JSON
  * (and, on a rename, the old JSON this document owns) unchanged on disk; and
- * an HTML target that is either absent or this document's own page (its
- * `vp_id`). Writes nothing.
+ * an HTML target that is either absent, this document's own page (its
+ * `vp_id`), or, with `takeOver`, a page Vanilla Press didn't write. Writes nothing.
  * @param {import('../workspace/workspace.js').Workspace} ws
  * @param {Object} doc
- * @param {{ collectionsConfig?: Object, previousDoc?: Object }} [options] - previousDoc: the stored version, for old paths when the local manifest has no entry
+ * @param {{ collectionsConfig?: Object, previousDoc?: Object, takeOver?: boolean }} [options] - previousDoc: the stored
+ *   version, for old paths when the local manifest has no entry; takeOver: a hand-written HTML target may be replaced
+ *   (never one another document owns)
  * @throws {SyncConflictError} when a JSON it would write or remove changed on disk, or the JSON this machine last recorded for the document is gone (renamed or deleted on disk)
- * @throws {Error} on an invalid or reserved slug/collection, an invalid output path, or an HTML target owned by another document or not written by Vanilla Press
+ * @throws {NotOurPageError} without takeOver, when the HTML target exists and Vanilla Press didn't write it
+ * @throws {Error} on an invalid or reserved slug/collection, an invalid output path, or an HTML target owned by another document
  */
-export function checkSync(ws, doc, { collectionsConfig, previousDoc } = {}) {
+export function checkSync(ws, doc, { collectionsConfig, previousDoc, takeOver = false } = {}) {
   const { slug, collection } = doc.meta;
   if (!validSlug(slug, collection)) throw new Error(`Invalid slug/collection: ${slug}`);
   if (!validSegment(collection)) throw new Error(`Invalid slug/collection: ${collection}`);
@@ -209,7 +229,7 @@ export function checkSync(ws, doc, { collectionsConfig, previousDoc } = {}) {
     const owner = htmlOwner(ws, paths.html);
     if (owner === undefined || owner === doc.id) return;
     if (owner) throw new Error(`Output path ${paths.html} is already used by document ${owner}`);
-    throw new Error(`Refusing to overwrite ${paths.html}: not written by Vanilla Press`);
+    if (!takeOver) throw new NotOurPageError(paths.html, postUrlPath(doc, collectionsConfig));
   }
 }
 
@@ -249,12 +269,15 @@ export function pageHtml(doc, { layout, mediaAlt, render: renderFn = render } = 
  * (see protectBody); the front matter is left as is.
  * @param {import('../workspace/workspace.js').Workspace} ws
  * @param {Object} doc
- * @param {{ collectionsConfig?: Object, previousDoc?: Object, render?: Function, mediaAlt?: (src: string) => string|null }} [options] - previousDoc: the stored version before this save; `render` overrides the renderer (tests)
+ * @param {{ collectionsConfig?: Object, previousDoc?: Object, render?: Function, mediaAlt?: (src: string) => string|null,
+ *   takeOver?: boolean }} [options] - previousDoc: the stored version before this save; `render` overrides the renderer
+ *   (tests); takeOver: replace a hand-written page at the HTML target (checkSync)
  * @returns {{ written: string[], removed: string[] }}
  * @throws {SyncConflictError} when the target JSON (or the JSON a rename would delete) changed on disk
+ * @throws {NotOurPageError} without takeOver, when the HTML target is a page Vanilla Press didn't write
  */
-export function syncDocument(ws, doc, { collectionsConfig, previousDoc, render: renderFn = render, mediaAlt } = {}) {
-  checkSync(ws, doc, { collectionsConfig, previousDoc });
+export function syncDocument(ws, doc, { collectionsConfig, previousDoc, render: renderFn = render, mediaAlt, takeOver = false } = {}) {
+  checkSync(ws, doc, { collectionsConfig, previousDoc, takeOver });
   const layout = doc.meta.layout || collectionOutput(doc.meta.collection, collectionsConfig).layout;
   const paths = outputPaths(doc, collectionsConfig);
   const manifest = readManifest(ws);

@@ -12,7 +12,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getDocument, saveDocument } from '../store/content.js';
-import { syncDocument } from '../sync/to-site.js';
+import { syncDocument, NotOurPageError } from '../sync/to-site.js';
+import { pageAddressProblem } from '../sync/page-addresses.js';
+import { readVpId } from '../sync/front-matter.js';
 import { preflightSave } from '../sync/site-files.js';
 import { outputPaths, postUrlPath } from '../sync/paths.js';
 import {
@@ -55,6 +57,15 @@ export class PublishRejectedError extends Error {
     this.status = status;
     this.body = body;
   }
+}
+
+/**
+ * What Publish asks before replacing a page Vanilla Press didn't write.
+ * @param {string} url - Site-relative URL of the page, e.g. `/about/`
+ * @returns {string}
+ */
+export function takeOverQuestion(url) {
+  return `There's already a page at ${url} that Vanilla Press didn't make. Replace it with this one?`;
 }
 
 /**
@@ -266,6 +277,9 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  *   and every Publish/Update/Unpublish deletes the records of posts that are gone or no longer public, or whose
  *   share was deleted or dropped (sweepDocuments); a Bluesky failure there only warns.
  *   data/syndication.json is rebuilt from the shares and committed (SYNDICATION_PATHS);
+ *   takeOver: publish/update may replace a page Vanilla Press didn't write at the post's address; without it
+ *   such a page refuses (409, body `{ error: takeOverQuestion(url), code: 'take-over', url }`) before anything is written.
+ *   A page whose address is invalid, reserved or another page's (pageAddressProblem) refuses publish/update (400);
  *   confirmAccessWarnings: publish/update of a post that uses media more restricted than the post
  *   refuse (409, body `accessWarnings`: [{ filename, access }]), before saving or building, until true;
  *   deps.components: the components on for the site; publish/update refuse (422), before
@@ -284,7 +298,8 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  * @throws {BuildError|PublishRejectedError|Error} git errors propagate (GitConflictError, ...)
  */
 export async function setPublished({
-  ws, db, docId, publish, update = false, confirmAccessWarnings = false, share: shareRequest = null, deleteBluesky: deleteAnswer, deps,
+  ws, db, docId, publish, update = false, confirmAccessWarnings = false, takeOver = false, share: shareRequest = null,
+  deleteBluesky: deleteAnswer, deps,
 }) {
   const collectionsConfig = deps.collectionsConfig || {};
   const previous = getDocument(db, docId);
@@ -324,6 +339,11 @@ export async function setPublished({
   // A short post (notes collection) has no title.
   if (publish && previous.meta.collection !== 'notes' && !String(previous.meta.title ?? '').trim()) {
     throw new PublishRejectedError(422, { error: 'Give the post a title before publishing.' });
+  }
+  // A page's address may have become reserved (or taken) since it was saved.
+  if (publish) {
+    const addressError = pageAddressProblem(ws.siteDir, db, previous, collectionsConfig);
+    if (addressError) throw new PublishRejectedError(400, { error: addressError });
   }
   if (publish && deps.components) {
     const on = deps.components();
@@ -370,13 +390,25 @@ export async function setPublished({
   const meta = { ...previous.meta, status: publish ? 'published' : 'draft', updated: now };
   if (publish && !meta.published) meta.published = now;
   const candidate = { ...previous, meta };
-  const problem = preflightSave(ws, db, candidate, collectionsConfig);
+  let problem;
+  try {
+    problem = preflightSave(ws, db, candidate, collectionsConfig, { takeOver: publish && takeOver, throwNotOurPage: true });
+  } catch (err) {
+    // A page Vanilla Press didn't write is at this address: ask before replacing it.
+    if (!(err instanceof NotOurPageError)) throw err;
+    throw new PublishRejectedError(409, { error: takeOverQuestion(err.url), code: 'take-over', url: err.url });
+  }
   if (problem) {
     const { status, ...body } = problem;
     throw new PublishRejectedError(status, body);
   }
+  // The page a take over replaces, kept to put back if the publish is reverted.
+  const targetHtml = publish && takeOver ? outputPaths(candidate, collectionsConfig).html : null;
+  const targetBytes = targetHtml ? snapshotFile(join(ws.siteDir, targetHtml)) : null;
+  const replaced = targetBytes && readVpId(targetBytes.toString('utf8')) !== docId
+    ? { file: join(ws.siteDir, targetHtml), bytes: targetBytes } : null;
   const saved = saveDocument(db, candidate);
-  syncDocument(ws, saved, { mediaAlt: mediaAltLookup(db), collectionsConfig, previousDoc: previous });
+  syncDocument(ws, saved, { mediaAlt: mediaAltLookup(db), collectionsConfig, previousDoc: previous, takeOver: publish && takeOver });
 
   // The theme goes live with the post (R3): refresh theme.json's files from the site as it
   // is (a post with its own theme opts the site in, R4). A failed build puts it back.
@@ -418,6 +450,8 @@ export async function setPublished({
     };
     const restored = saveDocument(db, { ...current, meta: revert });
     syncDocument(ws, restored, { mediaAlt: mediaAltLookup(db), collectionsConfig, previousDoc: current });
+    // A page this publish took over comes back (git has it too, but the working copy should not lose it).
+    if (replaced && !existsSync(replaced.file)) restoreFile(replaced.file, replaced.bytes);
   };
   if (!build.ok) {
     revertStatus();

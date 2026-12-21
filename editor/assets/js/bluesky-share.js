@@ -2,7 +2,8 @@
  * The Publish panel's Bluesky choices and prompts: Share to Bluesky (Nothing /
  * Link card / Thread) for a long post, the "Publish anyway?" question when
  * Bluesky did not take a short post, the Unpublish "Also delete it from
- * Bluesky" box, and what Publish and Update send.
+ * Bluesky" box (asked on Update too, of a shared post no longer public), and
+ * what Publish and Update send.
  *
  * @module editor/bluesky-share
  */
@@ -15,6 +16,7 @@ let counter = 0;
 
 export const NOT_EDITED_LINE = 'Updated. The Bluesky post stays as first sent.';
 export const NOT_DELETED_LINE = "Unpublished. Some Bluesky posts couldn't be deleted.";
+export const NOT_DELETED_UPDATE_LINE = "Updated. Some Bluesky posts couldn't be deleted.";
 export const SENT_ONCE_LIVE = 'Sent once the page is live.';
 
 /** Shares that still count: not dropped, not deleted. */
@@ -94,6 +96,39 @@ export function deleteChoice() {
   const label = el('label', { class: 'bsky-delete' });
   label.append(box, ' Also delete it from Bluesky');
   return { el: label, checked: () => box.checked };
+}
+
+/**
+ * Whether Update asks about the post's link card or thread on Bluesky: a long
+ * post with one sent that is no longer public. `shareable` is the server's
+ * answer (it counts the section's level); without it, `meta.access` decides.
+ * @param {{ meta: Object, shares: Array<{ kind: string, status: string }>, shareable?: boolean }} o
+ * @returns {boolean}
+ */
+export function asksDeleteOnUpdate({ meta, shares, shareable }) {
+  const open = typeof shareable === 'boolean' ? shareable : !meta?.access || meta.access === 'public';
+  if (open || isShortPost(meta)) return false;
+  return (shares || []).some((s) => (s.kind === 'card' || s.kind === 'thread') && s.status === 'sent');
+}
+
+/**
+ * The Update question for such a post: the Unpublish box (ticked), so the
+ * same answer goes as `deleteBluesky`.
+ * @param {string} title
+ * @returns {{ ask: Object, box: { el: HTMLElement, checked: () => boolean } }}
+ */
+export function updateDeleteAsk(title) {
+  const box = deleteChoice();
+  return {
+    box,
+    ask: {
+      heading: `Update "${title}"?`,
+      body: 'This post is no longer public, so its article record comes off Bluesky. Its post on Bluesky can go too.',
+      confirm: 'Update',
+      tone: 'primary',
+      extra: box.el,
+    },
+  };
 }
 
 /**

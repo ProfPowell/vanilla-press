@@ -1,7 +1,9 @@
 /**
  * The Bluesky part of Publish, Update and Unpublish: send a short post before
  * the commit, reserve a link card or thread for the runner, edit a just-sent
- * short post (beta), delete a document's posts on Unpublish, and keep
+ * short post (beta), delete a document's posts on Unpublish, keep a shared
+ * post's standard.site article record current (refreshArticle) and remove the
+ * records of posts that are gone or no longer public (sweepDocuments), and keep
  * `data/syndication.json` in step with the shares.
  *
  * @module app/publish-bluesky
@@ -16,7 +18,8 @@ import { shortPostPlan, linkCardPlan, articleThreadPlan } from '../bluesky/compo
 import {
   createShare, getShare, updateShare, allShares, POST_COLLECTION,
 } from '../bluesky/shares.js';
-import { sendShare, sendInFlight, facetsFor, embedFor } from '../bluesky/sender.js';
+import { sendShare, sendInFlight, facetsFor, embedFor, writeArticle } from '../bluesky/sender.js';
+import { DOCUMENT_COLLECTION } from '../bluesky/standard.js';
 import { fitForBluesky } from '../bluesky/images.js';
 import { newTid } from '../bluesky/tid.js';
 import { blueskyMessage } from '../bluesky/account.js';
@@ -210,6 +213,87 @@ export async function unpublishStep({ db, shares, deleteBluesky, bsky }) {
     }
   }
   return { notDeleted };
+}
+
+/** Document statuses with a record on Bluesky (or one that may be: a failed write). */
+const HAS_RECORD = new Set(['written', 'linked', 'failed']);
+
+/**
+ * Update or Re-Publish of a shared post: write its article record from the
+ * post as it is now, with `updatedAt`. A record that is there (`written`,
+ * `linked`) is put again whole; a sent share whose record is missing
+ * (`failed`) gets it written (writeArticle), so Update also retries it.
+ * Anything else is left alone. Never throws: a failure warns, and a record
+ * that was there keeps its status (it is there, only not current).
+ * @param {{
+ *   db: import('better-sqlite3').Database,
+ *   share: import('../bluesky/shares.js').Share,
+ *   doc: Object,
+ *   bsky: { openClient: Function, readMedia?: Function },
+ *   deps: { article: import('../bluesky/sender.js').Article|null, readMedia?: Function, fitImage?: Function, now?: () => Date },
+ * }} opts - doc: the post as published (a check that it is the share's)
+ * @returns {Promise<import('../bluesky/shares.js').Share>}
+ */
+export async function refreshArticle({ db, share: given, doc, bsky, deps }) {
+  const share = getShare(db, given.id) || given;
+  const present = share.docStatus === 'written' || share.docStatus === 'linked';
+  const missing = share.docStatus === 'failed' && share.status === 'sent';
+  if (!share.docRkey || (!present && !missing) || (doc && doc.id !== share.docId)) return share;
+  if (sendInFlight(share.id)) return share; // the send writes the record itself
+  let after;
+  try {
+    if (!deps.article) throw new Error("VP couldn't read the site's details (siteUrl in config/data.js).");
+    const client = await bsky.openClient();
+    after = await writeArticle({ db, share, client, deps: { readMedia: bsky.readMedia, ...deps, updated: true } });
+  } catch (err) {
+    after = updateShare(db, share.id, { docStatus: 'failed', error: blueskyMessage(err) });
+  }
+  if (after.docStatus !== 'failed') return after;
+  console.warn(`The article record on Bluesky was not updated: ${after.error}`);
+  return present ? updateShare(db, share.id, { docStatus: share.docStatus, error: share.error }) : after;
+}
+
+/**
+ * Delete the article records nobody should see: a shared post's record whose
+ * post is gone or no longer public (its own access or its section's), or whose
+ * share was deleted or dropped. A post that is only unpublished keeps its
+ * record while its share stands (Unpublish without delete). Deleted records
+ * get document status `deleted`, so the syndication file drops them. Never
+ * throws: a failure warns and leaves the status, so the next sweep tries again.
+ * @param {{
+ *   db: import('better-sqlite3').Database,
+ *   ws: import('../workspace/workspace.js').Workspace,
+ *   bsky: { openClient: Function },
+ * }} opts
+ * @returns {Promise<{ deleted: number }>}
+ */
+export async function sweepDocuments({ db, ws, bsky }) {
+  const gone = allShares(db).filter((s) => {
+    if (!s.docRkey || !HAS_RECORD.has(s.docStatus)) return false;
+    if (s.status === 'deleted' || s.status === 'dropped') return true;
+    const doc = getDocument(db, s.docId);
+    return !doc || documentAccess(ws.siteDir, doc.meta) !== 'public';
+  });
+  let deleted = 0;
+  if (!gone.length) return { deleted };
+  let client;
+  try {
+    client = await bsky.openClient();
+  } catch (err) {
+    console.warn(`Article records on Bluesky were not deleted: ${blueskyMessage(err)}`);
+    return { deleted };
+  }
+  for (const s of gone) {
+    try {
+      if (sendInFlight(s.id)) continue; // a send running now: next time
+      await client.deleteRecord({ collection: DOCUMENT_COLLECTION, rkey: s.docRkey });
+      updateShare(db, s.id, { docStatus: 'deleted' });
+      deleted += 1;
+    } catch (err) {
+      console.warn(`The article record on Bluesky was not deleted: ${blueskyMessage(err)}`);
+    }
+  }
+  return { deleted };
 }
 
 /**

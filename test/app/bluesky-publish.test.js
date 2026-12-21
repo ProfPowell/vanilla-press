@@ -12,7 +12,7 @@ import { getDocument, saveDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
 import { sharesForDoc, getShare, createShare, updateShare } from '../../src/bluesky/shares.js';
 import { sendShare } from '../../src/bluesky/sender.js';
-import { unpublishStep, recordSyndication } from '../../src/app/publish-bluesky.js';
+import { unpublishStep, recordSyndication, sweepDocuments, refreshArticle } from '../../src/app/publish-bluesky.js';
 import { createShareRunner } from '../../src/bluesky/runner.js';
 import { shareArticle } from '../../src/app/share-routes.js';
 import { createBlueskyClient } from '../../src/bluesky/client.js';
@@ -420,5 +420,194 @@ describe('Bluesky at Publish', () => {
     assert.equal(res.notDeleted, false);
     assert.equal(posts().length, 0);
     assert.equal(getShare(db, sent.id).status, 'deleted');
+  });
+});
+
+describe('Article records after the first share', () => {
+  const DOC_COLLECTION = 'site.standard.document';
+  const docUri = (share) => `at://${DID}/${DOC_COLLECTION}/${share.docRkey}`;
+  const docCalls = (op) => calls(op).filter((c) => c.body && c.body.collection === DOC_COLLECTION);
+  const listed = () => (committed('HEAD', 'data/syndication.json').standard || {}).documents || [];
+
+  /** Publish POST with a link card and let the runner send it: the share is sent, its record linked. */
+  async function shareCard(ws) {
+    const clock = fakeClock();
+    runner = createShareRunner({
+      db, openClient, readMedia: noMedia,
+      article: async (docId) => shareArticle(fx.site, getDocument(db, docId), {}),
+      checkLive: async () => true,
+      setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now,
+    });
+    await setPublished({ ws, db, docId: POST, publish: true, share: { kind: 'card', text: 'New post' }, deps: deps({ runner }) });
+    await clock.advance(20_000);
+    await runner.idle();
+    const [share] = sharesForDoc(db, POST);
+    assert.equal(share.status, 'sent');
+    assert.equal(share.docStatus, 'linked');
+    return share;
+  }
+
+  function editPost(ws, meta = {}, text = null) {
+    const cur = getDocument(db, POST);
+    const next = saveDocument(db, { ...cur, meta: { ...cur.meta, ...meta }, ...(text ? { blocks: [para(text)] } : {}) });
+    syncDocument(ws, next, { collectionsConfig: {}, previousDoc: cur });
+  }
+
+  test('Update of a shared post updates its article record', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    editPost(ws, { title: 'Hello again', description: 'Changed' }, 'A changed article.');
+    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    assert.equal(res.status, 'pushed');
+    const record = standin.records.get(docUri(share));
+    assert.equal(record.title, 'Hello again');
+    assert.equal(record.description, 'Changed');
+    assert.equal(record.textContent, 'A changed article.');
+    assert.ok(record.updatedAt);
+    assert.deepEqual(record.bskyPostRef, { uri: share.posts[0].uri, cid: share.posts[0].cid });
+    assert.equal(getShare(db, share.id).docStatus, 'linked');
+    assert.deepEqual(listed(), [{ page: '/posts/hello/', uri: docUri(share) }]);
+  });
+
+  test('Update of an unshared post writes nothing', async () => {
+    const ws = await setup();
+    await setPublished({ ws, db, docId: POST, publish: true, deps: deps() });
+    editPost(ws, { title: 'Hello again' });
+    await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps() });
+    assert.equal(standin.calls.length, 0);
+  });
+
+  test('Unpublish keep leaves the article record', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    await setPublished({ ws, db, docId: POST, publish: false, deleteBluesky: false, deps: deps({ runner }) });
+    assert.ok(standin.records.get(docUri(share)));
+    assert.equal(docCalls('deleteRecord').length, 0);
+    assert.equal(getShare(db, share.id).docStatus, 'linked');
+    assert.equal(posts().length, 1);
+  });
+
+  test('re-Publish after unpublish-keep updates the article record', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    await setPublished({ ws, db, docId: POST, publish: false, deleteBluesky: false, deps: deps({ runner }) });
+    editPost(ws, { title: 'Back again' });
+    const res = await setPublished({ ws, db, docId: POST, publish: true, deps: deps({ runner }) });
+    assert.equal(res.kind, 'publish');
+    const record = standin.records.get(docUri(share));
+    assert.equal(record.title, 'Back again');
+    assert.ok(record.updatedAt);
+    assert.deepEqual(record.bskyPostRef, { uri: share.posts[0].uri, cid: share.posts[0].cid });
+    assert.equal(sharesForDoc(db, POST).length, 1);
+    assert.deepEqual(listed(), [{ page: '/posts/hello/', uri: docUri(share) }]);
+  });
+
+  test('Unpublish with delete removes the article record and its listing', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    assert.equal(listed().length, 1);
+    const res = await setPublished({ ws, db, docId: POST, publish: false, deps: deps({ runner }) });
+    assert.equal(res.blueskyNotDeleted, undefined);
+    assert.equal(standin.records.get(docUri(share)), undefined);
+    assert.equal(posts().length, 0);
+    const after = getShare(db, share.id);
+    assert.equal(after.status, 'deleted');
+    assert.equal(after.docStatus, 'deleted');
+    assert.deepEqual(listed(), []);
+  });
+
+  test('a post made friends-only on Update loses its article record', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    editPost(ws, { access: 'friends' });
+    await setPublished({ ws, db, docId: POST, publish: true, update: true, deleteBluesky: false, deps: deps({ runner }) });
+    assert.equal(standin.records.get(docUri(share)), undefined);
+    assert.equal(getShare(db, share.id).docStatus, 'deleted');
+    assert.equal(getShare(db, share.id).status, 'sent');
+    assert.equal(posts().length, 1); // the owner kept the card
+    assert.deepEqual(listed(), []);
+  });
+
+  test('Update that makes a shared post non-public asks whether to delete its Bluesky posts too', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    editPost(ws, { access: 'friends' });
+    // The answer the Unpublish question sends; its default (ticked) is delete.
+    const res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    assert.equal(res.blueskyNotDeleted, undefined);
+    assert.equal(posts().length, 0);
+    const after = getShare(db, share.id);
+    assert.equal(after.status, 'deleted');
+    assert.equal(after.docStatus, 'deleted');
+    assert.equal(standin.records.get(docUri(share)), undefined);
+  });
+
+  test('Update of a post whose article is missing writes it', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    const client = await openClient();
+    await client.deleteRecord({ collection: DOC_COLLECTION, rkey: share.docRkey });
+    updateShare(db, share.id, { docStatus: 'failed', error: 'gone' });
+    await setPublished({ ws, db, docId: POST, publish: true, update: true, deps: deps({ runner }) });
+    const record = standin.records.get(docUri(share));
+    assert.ok(record);
+    assert.deepEqual(record.bskyPostRef, { uri: share.posts[0].uri, cid: share.posts[0].cid });
+    const after = getShare(db, share.id);
+    assert.equal(after.docStatus, 'linked');
+    assert.equal(after.error, null);
+  });
+
+  test("a post hidden by its section's access loses its record on the next Publish of another post", async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    write(fx.site, 'config/sections.json', JSON.stringify([{ id: 'members', access: 'friends' }]));
+    const cur = getDocument(db, POST);
+    saveDocument(db, { ...cur, meta: { ...cur.meta, section: 'members' } }); // no Update of its own
+    await setPublished({ ws, db, docId: NOTE, publish: true, deps: deps({ runner }) });
+    assert.equal(standin.records.get(docUri(share)), undefined);
+    assert.equal(getShare(db, share.id).docStatus, 'deleted');
+    assert.equal(posts().length, 1); // its card stays: nobody was asked
+    assert.deepEqual(listed(), []);
+  });
+
+  test('the sweep never touches a public post', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    const res = await sweepDocuments({ db, ws, bsky: { openClient }, collectionsConfig: {} });
+    assert.deepEqual(res, { deleted: 0 });
+    assert.equal(calls('deleteRecord').length, 0);
+    assert.ok(standin.records.get(docUri(share)));
+    assert.equal(getShare(db, share.id).docStatus, 'linked');
+  });
+
+  test('a sweep that fails warns, publishes anyway, and is tried again next time', async () => {
+    const ws = await setup();
+    const share = await shareCard(ws);
+    editPost(ws, { access: 'friends' });
+    standin.failNext('deleteRecord', { when: (b) => b.collection === DOC_COLLECTION });
+    const warned = [];
+    const warn = console.warn;
+    console.warn = (...args) => warned.push(args.join(' '));
+    let res;
+    try {
+      res = await setPublished({ ws, db, docId: POST, publish: true, update: true, deleteBluesky: false, deps: deps({ runner }) });
+    } finally {
+      console.warn = warn;
+    }
+    assert.equal(res.status, 'pushed');
+    assert.ok(warned.some((w) => /article record/i.test(w)));
+    assert.equal(getShare(db, share.id).docStatus, 'linked');
+    assert.ok(standin.records.get(docUri(share)));
+    const again = await sweepDocuments({ db, ws, bsky: { openClient }, collectionsConfig: {} });
+    assert.deepEqual(again, { deleted: 1 });
+    assert.equal(getShare(db, share.id).docStatus, 'deleted');
+  });
+
+  test('refreshArticle leaves a share with no record alone', async () => {
+    await setup();
+    const share = createShare(db, { docId: POST, kind: 'card', did: DID, posts: [{ text: 'a', images: [], card: null }] });
+    const same = await refreshArticle({ db, share, doc: getDocument(db, POST), bsky: { openClient }, deps: {} });
+    assert.equal(same.docStatus, share.docStatus);
+    assert.equal(standin.calls.length, 0);
   });
 });

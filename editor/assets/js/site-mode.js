@@ -42,6 +42,7 @@ import { altWarnings, altWarningText, accessWarningText, cardWarningText } from 
 import { isShortPost, publishLabel, blueskyReady, getShareable } from './short-post.js';
 import {
   offerShare, createShareChoice, deleteChoice, failureAsk, asksPublishAnyway, updateRefusedLine, NOT_DELETED_LINE, publishShare, updateShare, hasSent, NOT_EDITED_LINE,
+  asksDeleteOnUpdate, updateDeleteAsk, NOT_DELETED_UPDATE_LINE,
 } from './bluesky-share.js';
 import { paneTheme, applyPaneTheme, siteThemes } from './pane-theme.js';
 
@@ -437,7 +438,16 @@ async function sharesOf(docId) {
  */
 async function chooseShare(action, docId) {
   const meta = getCurrentMeta();
-  if (action === 'update') return { go: true, share: isShortPost(meta) ? updateShare({ meta, shares: await sharesOf(docId) }) : null };
+  if (action === 'update') {
+    const shares = await sharesOf(docId);
+    // No longer public: the article record goes; ask, as Unpublish does, about the card or thread.
+    if (asksDeleteOnUpdate({ meta, shares, shareable: getShareable() })) {
+      const { ask, box } = updateDeleteAsk(meta.title || 'Untitled');
+      const go = await els.confirm.ask(ask);
+      return { go, share: null, deleteBluesky: box.checked() };
+    }
+    return { go: true, share: isShortPost(meta) ? updateShare({ meta, shares }) : null };
+  }
   if (action !== 'publish' || !SITE) return { go: true, share: null };
   if (isShortPost(meta)) return { go: true, share: publishShare({ short: true, label: els.primary.textContent }) };
   if (blueskyLoad) await blueskyLoad;
@@ -492,12 +502,12 @@ async function runAction(action, { deleteBluesky } = {}) {
     const docId = getCurrentDocId();
     const savesAtAction = saveCount;
     const chosen = await chooseShare(action, docId);
-    if (!chosen.go) return show(els.actionState, 'Not published');
+    if (!chosen.go) return show(els.actionState, action === 'update' ? 'Not updated' : 'Not published');
     show(els.actionState, actionPendingText(action));
     let result;
     try {
       const call = { publish: api.publishDocument, update: api.updatePost, unpublish: api.unpublishDocument }[action];
-      const opts = { share: chosen.share, deleteBluesky };
+      const opts = { share: chosen.share, deleteBluesky: chosen.deleteBluesky ?? deleteBluesky };
       /** Call once; when Bluesky did not take a short post, ask whether to publish anyway (and send it later). */
       const attempt = async (extra) => {
         try {
@@ -542,6 +552,7 @@ async function runAction(action, { deleteBluesky } = {}) {
 
     if (result.status === 'saved') return show(els.actionState, 'Saved (not connected to GitHub)');
     if (action === 'unpublish') return show(els.actionState, result.blueskyNotDeleted ? NOT_DELETED_LINE : 'Unpublished', 'done');
+    if (action === 'update' && result.blueskyNotDeleted) return show(els.actionState, NOT_DELETED_UPDATE_LINE, 'done');
     // A friends or private post is not on the public URL: there is nothing to poll.
     if (result.restricted) return show(els.actionState, restrictedDoneText(action, result.access), 'done');
     const note = result.blueskyNotEdited ? NOT_EDITED_LINE : '';

@@ -133,6 +133,25 @@ describe('prompts and status lines', () => {
     assert.equal(box.checked(), false);
   });
 
+  it('Update that makes a shared post non-public asks whether to delete its Bluesky posts too', () => {
+    const sentCard = [{ kind: 'card', status: 'sent' }];
+    assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: sentCard, shareable: false }), true);
+    assert.equal(mod.asksDeleteOnUpdate({ meta: { ...POST, access: 'friends' }, shares: [{ kind: 'thread', status: 'sent' }] }), true);
+    // Public, nothing sent, or a short post: Update asks nothing.
+    assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: sentCard, shareable: true }), false);
+    assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: sentCard }), false);
+    assert.equal(mod.asksDeleteOnUpdate({ meta: POST, shares: [{ kind: 'card', status: 'reserved' }], shareable: false }), false);
+    assert.equal(mod.asksDeleteOnUpdate({ meta: NOTE, shares: [{ kind: 'short', status: 'sent' }], shareable: false }), false);
+    // The same box as Unpublish, ticked: delete is the default.
+    const { ask, box } = mod.updateDeleteAsk('Hello');
+    assert.equal(ask.heading, 'Update "Hello"?');
+    assert.equal(ask.confirm, 'Update');
+    assert.equal(ask.extra, box.el);
+    assert.match(text(box.el), /Also delete it from Bluesky/);
+    assert.equal(box.checked(), true);
+    assert.equal(mod.NOT_DELETED_UPDATE_LINE, "Updated. Some Bluesky posts couldn't be deleted.");
+  });
+
   it('only sent posts count as "has sent posts"', () => {
     assert.equal(mod.hasSent([{ kind: 'short', status: 'sent' }]), true);
     assert.equal(mod.hasSent([{ kind: 'short', status: 'failed' }, { kind: 'card', status: 'dropped' }]), false);

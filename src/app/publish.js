@@ -20,10 +20,11 @@ import {
 } from '../git/git.js';
 import { BACKUP_PATHS, THEME_PATHS, FEED_SNAPSHOT_PATHS, SYNDICATION_PATHS, postPages } from './site-git.js';
 import { sharesForDoc } from '../bluesky/shares.js';
+import { articleText } from '../bluesky/compose.js';
 import { archivedBlueskyDid, hasArchivedBluesky, MARK_FIRST, SAVE_ID_FIRST } from '../bluesky/account.js';
 import {
   BlueskySendError, SHARE_KINDS, ONLY_PUBLIC, activeShare, shortPostStep, longPostStep, unpublishStep, recordSyndication,
-  waitingLongShare, refreshLongShare,
+  waitingLongShare, refreshLongShare, refreshArticle, sweepDocuments,
 } from './publish-bluesky.js';
 
 export { BlueskySendError };
@@ -150,6 +151,21 @@ export async function readSiteInfo(siteDir) {
 }
 
 /**
+ * What a shared post's standard.site records say (sender `Article`): the site
+ * from its config, the post, its page path and its plain text. Null when the
+ * site has no siteUrl.
+ * @param {string} siteDir
+ * @param {Object} doc
+ * @param {Object} collectionsConfig
+ * @returns {Promise<import('../bluesky/sender.js').Article|null>}
+ */
+export async function shareArticle(siteDir, doc, collectionsConfig) {
+  const site = await readSiteInfo(siteDir);
+  if (!site) return null;
+  return { siteDir, site, doc, pagePath: postUrlPath(doc, collectionsConfig), text: articleText(doc.blocks || []).text };
+}
+
+/**
  * A page's visible text: scripts, styles, comments and tags removed, whitespace collapsed.
  * @param {string} html
  * @returns {string}
@@ -242,7 +258,11 @@ export function builtPage(siteDir, doc, collectionsConfig) {
  *   same number of parts), else the result has `blueskyNotEdited: true`;
  *   deleteBluesky (unpublish, default true): delete the post's sent Bluesky posts (status deleted);
  *   shares that sent nothing are dropped either way; the result has `blueskyNotDeleted: true` when a delete failed;
+ *   the same for an Update of a post with a link card or thread that is no longer public (its own level or its section's);
  *   deps.bluesky: { openClient, readMedia, editsEnabled: () => boolean, runner? }; without it nothing goes to Bluesky.
+ *   A shared post's article record (standard.site) is rewritten on Publish/Update of the public post (refreshArticle),
+ *   and every Publish/Update/Unpublish deletes the records of posts that are gone or no longer public, or whose
+ *   share was deleted or dropped (sweepDocuments); a Bluesky failure there only warns.
  *   data/syndication.json is rebuilt from the shares and committed (SYNDICATION_PATHS);
  *   confirmAccessWarnings: publish/update of a post that uses media more restricted than the post
  *   refuse (409, body `accessWarnings`: [{ filename, access }]), before saving or building, until true;
@@ -423,6 +443,11 @@ export async function setPublished({
       });
       shared = step.share;
       armShare = step.arm;
+    } else if (kind === 'update' && documentAccess(ws.siteDir, saved.meta) !== 'public' && activeShare(shares, ['card', 'thread'])) {
+      // No longer public: its card or thread goes as on Unpublish (the owner's answer, deleteBluesky);
+      // its article record goes either way (sweepDocuments, below).
+      const long = shares.filter((s) => s.kind === 'card' || s.kind === 'thread');
+      blueskyNotDeleted = (await unpublishStep({ db, shares: long, deleteBluesky, bsky })).notDeleted;
     } else if (kind === 'update') {
       // not chosen in the Publish panel: a sent short post is left as it is
       if (activeShare(shares, ['short'])?.status === 'sent') blueskyNotEdited = true;
@@ -442,7 +467,16 @@ export async function setPublished({
     if (carriesTheme) restoreFile(settingFile, settingBefore);
     throw err;
   }
-  if (bsky) recordSyndication(ws, db, collectionsConfig);
+  if (bsky) {
+    // A shared post's article record says what the page says now (Update, or Publish after an Unpublish that kept it).
+    const long = publish && documentAccess(ws.siteDir, saved.meta) === 'public' ? activeShare(sharesForDoc(db, docId), ['card', 'thread']) : null;
+    if (long && long.docRkey && long.docStatus !== 'none' && long.docStatus !== 'reserved') {
+      await refreshArticle({ db, share: long, doc: saved, bsky, deps: { article: await shareArticle(ws.siteDir, saved, collectionsConfig) } });
+    }
+    // Records of posts that are gone or no longer public (this one, or any other) go before the file is rebuilt.
+    await sweepDocuments({ db, ws, bsky });
+    recordSyndication(ws, db, collectionsConfig);
+  }
 
   // 3. Commit the backup paths (pending saves included) and this post's pages: its
   // current page, plus any old one (renamed or unpublished) still in HEAD.

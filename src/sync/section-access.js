@@ -54,5 +54,19 @@ export function sectionAccess(siteDir, sectionId) {
  * @returns {'public'|'friends'|'private'}
  */
 export function documentAccess(siteDir, meta) {
-  return higherAccess(meta?.access, sectionAccess(siteDir, meta?.section));
+  const section = meta?.section || (meta?.collection === 'pages' ? pageSection(siteDir, meta.slug) : null);
+  return higherAccess(meta?.access, sectionAccess(siteDir, section));
+}
+
+/**
+ * The section a page's address puts it in: the one whose slug (its id when it
+ * has no slug) equals the address's first segment. Null when none matches.
+ * @param {string|null} siteDir
+ * @param {string|null|undefined} slug  the page's address (`index` is home)
+ * @returns {string|null} the section id
+ */
+export function pageSection(siteDir, slug) {
+  const first = typeof slug === 'string' ? slug.split('/')[0] : '';
+  if (!first) return null;
+  return readSections(siteDir).find((s) => (s.slug || s.id) === first)?.id ?? null;
 }

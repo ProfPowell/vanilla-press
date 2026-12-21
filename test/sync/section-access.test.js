@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sectionAccess, readSections, documentAccess } from '../../src/sync/section-access.js';
+import { sectionAccess, readSections, documentAccess, pageSection } from '../../src/sync/section-access.js';
 
 let dir;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'vp-sectacc-')); mkdirSync(join(dir, 'config')); });
@@ -69,4 +69,30 @@ describe('readSections', () => {
     ]);
   });
   it('is empty without a file', () => assert.deepEqual(readSections(dir), []));
+});
+
+describe('access by address', () => {
+  beforeEach(() => write([{ id: 'art', access: 'friends' }, { id: 'about', access: 'public' }, { id: 'sec-x', slug: 'x', access: 'private' }]));
+  it('a page under a section address takes that section', () => {
+    assert.equal(pageSection(dir, 'art/sketches'), 'art');
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'art/sketches' }), 'friends');
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'art' }), 'friends');
+  });
+  it('matches a section slug before its id', () => {
+    assert.equal(pageSection(dir, 'x/y'), 'sec-x');
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'x/y' }), 'private');
+  });
+  it('about and index are public', () => {
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'about' }), 'public');
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'index' }), 'public');
+    assert.equal(pageSection(dir, 'index'), null);
+  });
+  it('posts are not affected', () => {
+    assert.equal(documentAccess(dir, { collection: 'posts', slug: 'art' }), 'public');
+  });
+  it('own access may only raise; explicit section wins', () => {
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'about/me', access: 'private' }), 'private');
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'art/a', access: 'public' }), 'friends');
+    assert.equal(documentAccess(dir, { collection: 'pages', slug: 'art/a', section: 'about' }), 'public');
+  });
 });

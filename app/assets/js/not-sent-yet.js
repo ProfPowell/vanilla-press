@@ -23,9 +23,16 @@ export function initNotSentYet({ siteId, root }) {
   const ul = root.querySelector('[data-not-sent-list]');
   /** Row errors survive a refresh: id -> text. */
   const errors = new Map();
+  /** A message about the list as a whole (a Drop that stood but didn't reach the site); kept until the next action. */
+  const notice = document.createElement('p');
+  notice.className = 'not-sent-error';
+  notice.setAttribute('role', 'status');
+  notice.hidden = true;
+  ul.after(notice);
 
   function render(shares) {
-    root.hidden = shares.length === 0;
+    for (const id of [...errors.keys()]) if (!shares.some((s) => s.id === id)) errors.delete(id);
+    root.hidden = shares.length === 0 && notice.hidden;
     ul.replaceChildren(...shares.map((s) => {
       const failure = errors.get(s.id) || s.error || '';
       const note = h('p', { class: 'not-sent-error', role: 'status' }, failure);
@@ -35,11 +42,16 @@ export function initNotSentYet({ siteId, root }) {
         : [['send', h('button', { type: 'button' }, 'Send')], ['drop', h('button', { type: 'button' }, 'Drop')]];
       const act = (verb) => async () => {
         for (const [, b] of buttons) b.disabled = true;
+        notice.hidden = true;
         try {
           await api(`${base}/${encodeURIComponent(s.id)}/${verb}`, { method: 'POST' });
           errors.delete(s.id);
         } catch (err) {
-          errors.set(s.id, errorText(err));
+          if (verb === 'drop' && err.data?.share?.status === 'dropped') {
+            // The drop stands; only committing the syndication file failed.
+            notice.textContent = `Dropped, but the site wasn't updated: ${err.message.replace(/\.$/, '')}. Publish or Update any post to retry.`;
+            notice.hidden = false;
+          } else errors.set(s.id, errorText(err));
         }
         await refresh();
       };

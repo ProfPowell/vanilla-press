@@ -71,8 +71,9 @@ const titleOf = (doc) => (doc ? doc.meta.title || doc.meta.slug : '');
  */
 export function mountShareRoutes(router, prefix, { ws, db, backup, writes, git, bluesky, liveTarget }) {
   // Not sent yet: reserved or failed, and not waiting for the live page; and sent ones missing their article record.
+  // A share whose send is running now is left out (its article record is written with it).
   router.add('GET', `${prefix}/shares/pending`, (req, res) => {
-    const shares = pendingShares(db).filter((s) => !s.armed)
+    const shares = pendingShares(db).filter((s) => !s.armed && !sendInFlight(s.id))
       .map((s) => ({ ...summary(s), title: titleOf(getDocument(db, s.docId)) }));
     sendJson(res, 200, { shares });
   });

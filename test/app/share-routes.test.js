@@ -70,10 +70,10 @@ async function makeSite() {
   return { VP_CONFIG_DIR: join(fx.root, 'vp-config') };
 }
 
-async function start(env, { live = () => false } = {}) {
+async function start(env, { live = () => false, fetch: fetchImpl = null } = {}) {
   clock = fakeClock();
   app = await startApp({
-    port: 0, env, previews: quiet, fetch: standin.fetch,
+    port: 0, env, previews: quiet, fetch: fetchImpl || standin.fetch,
     backup: { now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer },
     bluesky: { checkLive: async () => live(), setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now },
   });
@@ -268,6 +268,35 @@ describe('share routes', () => {
     const again = await api(site(`/shares/${shareId}/retry-article`), { method: 'POST' });
     assert.equal(again.status, 409, JSON.stringify(again.data));
     assert.equal((await api(site('/shares/nope/retry-article'), { method: 'POST' })).status, 404);
+  });
+
+  test('a share being sent now is not listed as not sent yet', async () => {
+    const env = await makeSite();
+    // Hold the link put: the share is sent, its record not linked yet (status sent, docStatus failed).
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const holding = async (url, init) => {
+      const body = typeof init?.body === 'string' ? init.body : '';
+      if (String(url).includes('com.atproto.repo.putRecord') && body.includes('bskyPostRef')) await held;
+      return standin.fetch(url, init);
+    };
+    await start(env, { live: () => true, fetch: holding });
+    await signIn();
+    const res = await api(site(`/documents/${POST}/publish`), { method: 'POST', body: { share: { kind: 'card', text: 'New post' } } });
+    const shareId = res.data.share.id;
+    let sending = null;
+    try {
+      sending = clock.advance(10_000); // runs the send, which waits on the held put
+      await until(() => { const s = withDb((db) => getShare(db, shareId)); return s.status === 'sent' && s.docStatus === 'failed'; });
+      assert.equal(withDb((db) => getShare(db, shareId)).status, 'sent');
+      // Disarmed while its send runs on (as a cancel does): still not offered for Retry.
+      withDb((db) => updateShare(db, shareId, { armed: false }));
+      assert.equal((await api(site('/shares/pending'))).data.shares.length, 0);
+    } finally {
+      release();
+      await sending;
+    }
+    await until(() => withDb((db) => getShare(db, shareId)).docStatus === 'linked');
   });
 
   test('drop of a share that is only missing its article is refused', async () => {

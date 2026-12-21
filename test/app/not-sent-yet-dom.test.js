@@ -121,6 +121,31 @@ describe('Not sent yet', () => {
     assert.match(text($('not-sent').querySelector('li')), /Still down/);
   });
 
+  it('a Drop that stands but could not update the site says so after the list reloads', async () => {
+    shares = [row('s1', 'card', 'Hello', 'x')];
+    await list.refresh();
+    responders['POST /s1/drop'] = () => Response.json({ error: 'push refused', share: { id: 's1', status: 'dropped' } }, { status: 502 });
+    shares = [];
+    click($('not-sent').querySelectorAll('button')[1]);
+    await settle();
+    assert.equal($('not-sent').querySelectorAll('li').length, 0);
+    assert.equal($('not-sent').hidden, false);
+    assert.match(text($('not-sent')), /Dropped, but the site wasn't updated: push refused\. Publish or Update any post to retry\./);
+  });
+
+  it('a row error is forgotten once its share leaves the list', async () => {
+    responders['POST /s2/drop'] = () => Response.json({ error: 'Refused once' }, { status: 409 });
+    click($('not-sent').querySelectorAll('li')[1].querySelectorAll('button')[1]);
+    await settle();
+    assert.match(text($('not-sent').querySelectorAll('li')[1]), /Refused once/);
+    const s2 = shares[1];
+    shares = [shares[0], shares[2]];
+    await list.refresh();
+    shares = [shares[0], { ...s2, error: null }, shares[1]];
+    await list.refresh();
+    assert.doesNotMatch(text($('not-sent')), /Refused once/);
+  });
+
   it('a refused Drop shows its error', async () => {
     responders['POST /s2/drop'] = () => Response.json({ error: 'This was sent to Bluesky already.' }, { status: 409 });
     click($('not-sent').querySelectorAll('li')[1].querySelectorAll('button')[1]);

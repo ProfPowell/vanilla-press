@@ -28,6 +28,7 @@
     </div>
     <ul id="rail-sections" class="rail-list">
       <li><a href="#" data-section="posts">Posts</a></li>
+      <li><a href="#" data-section="pages">Pages</a></li>
       <li><a href="#" data-section="media">Media</a></li>
       <li><a href="#" data-section="programs">Programs</a></li>
       <li><a href="#" data-section="components">Components</a></li>
@@ -78,6 +79,42 @@
         <h2 id="notes-title" hidden>Notes</h2>
         <ul id="notes" class="post-list" aria-labelledby="notes-title" hidden></ul>
         <p id="empty" class="empty" hidden><picture><source srcset="/brand/svg/seal-vanilla-medium.svg" media="(prefers-color-scheme: dark)"/><img src="/brand/svg/seal-ink-medium.svg" alt="" width="64" height="64"/></picture><span id="empty-text"></span></p>
+      </section>
+
+      <section id="pages-section" aria-labelledby="pages-title" hidden>
+        <div class="section-head">
+          <h1 id="pages-title">Pages</h1>
+          <div class="actions">
+            <button type="button" id="pages-new" class="primary" aria-haspopup="dialog"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>New page</button>
+          </div>
+        </div>
+        <p id="pages-error" class="error" role="alert" hidden></p>
+        <ul id="pages-list" class="post-list" aria-labelledby="pages-title"></ul>
+        <p id="pages-empty" class="empty" hidden><picture><source srcset="/brand/svg/seal-vanilla-medium.svg" media="(prefers-color-scheme: dark)"/><img src="/brand/svg/seal-ink-medium.svg" alt="" width="64" height="64"/></picture><span>No pages yet. Start a new page.</span></p>
+
+        <dialog id="pages-new-dialog" class="theme-dialog" aria-labelledby="pages-new-heading">
+          <form id="pages-new-form" method="dialog" novalidate>
+            <h2 id="pages-new-heading">New page</h2>
+            <div class="theme-field">
+              <label for="pages-new-title">Title</label>
+              <input type="text" id="pages-new-title" maxlength="120" autocomplete="off" required/>
+            </div>
+            <div class="theme-field">
+              <label for="pages-new-address">Address</label>
+              <input type="text" id="pages-new-address" maxlength="200" autocomplete="off" spellcheck="false" required/>
+              <p class="detail-hint">Where the page lives on your site, for example <code class="mono">about</code> or <code class="mono">guides/setup</code>. Use <code class="mono">index</code> for the home page.</p>
+            </div>
+            <div class="theme-field">
+              <label for="pages-new-layout">Layout</label>
+              <select id="pages-new-layout"></select>
+            </div>
+            <p id="pages-new-error" class="error" role="alert"></p>
+            <div class="theme-dialog-actions">
+              <button type="button" data-dialog-cancel>Cancel</button>
+              <button type="submit" id="pages-new-ok" class="primary">Create</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <section id="media-section" aria-labelledby="media-title" hidden>

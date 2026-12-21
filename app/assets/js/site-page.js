@@ -314,6 +314,7 @@ function showSection(section) {
   if (section === 'components' && !componentState) loadComponents();
   if (section === 'media') startMedia();
   else mediaPage?.then((media) => media?.hide());
+  if (section === 'pages') startPages();
   if (section === 'programs') startPrograms();
   else programsPage?.then((programs) => programs?.hide());
   if (section === 'theme') startTheme();
@@ -322,6 +323,15 @@ function showSection(section) {
   if (section === 'social') startSocial();
   if (section === 'collections') startCollections();
   else collectionsPage?.then((collections) => collections?.hide());
+}
+
+// Pages is set up on first view, only once; every view refreshes the list.
+let pagesPage = null;
+function startPages() {
+  pagesPage ||= import('./pages-page.js')
+    .then((m) => m.initPagesSection({ siteId, root: $('pages-section') }))
+    .catch((err) => showError(err.message));
+  pagesPage.then((pages) => pages?.show());
 }
 
 // Collections is set up on first view, only once; every view reloads and reads ?catalog= and ?tab=.

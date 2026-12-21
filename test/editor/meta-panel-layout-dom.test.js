@@ -233,3 +233,105 @@ describe('meta-panel for a page: Address, Section and the layout note', () => {
     assert.equal(contentNote(panel).hidden, true);
   });
 });
+
+describe('a save refused because a page Vanilla Press did not make is at the address', () => {
+  const TEXT = "There's already a page at /about/me/ that Vanilla Press didn't make. Replace it with this one?";
+  const refusal = (url = '/about/me/') => Object.assign(new Error(TEXT), { status: 409, data: { code: 'take-over', url, error: TEXT } });
+  let createTakeOverSave, setCurrentMeta;
+  before(async () => {
+    ({ createTakeOverSave } = await import('../../editor/assets/js/take-over-save.js'));
+    ({ setCurrentMeta } = await import('../../editor/assets/js/meta-state.js'));
+  });
+
+  /** The take-over save with fakes; `stored` is the page as the server has it. */
+  function setup(panel, stored, { answer = false } = {}) {
+    const calls = { asked: 0, errors: [], notes: [], saveAgain: 0 };
+    const takeOver = createTakeOverSave({
+      ask: async () => { calls.asked++; return answer; },
+      getDocument: async () => stored,
+      currentDocId: () => 'doc_p',
+      keepSlug: (slug) => { setCurrentMeta({ slug }); panel.showAddress(getCurrentMeta()); },
+      addNote: (text) => calls.notes.push(text),
+      showError: (text) => calls.errors.push(text),
+      saveAgain: async () => { calls.saveAgain++; return true; },
+    });
+    return { takeOver, calls };
+  }
+
+  it('Cancel with the Address field focused: the field shows the stored address again', async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about', status: 'published' }, LIST);
+    const slug = panel.querySelector('#meta-slug');
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => slug });
+    try {
+      slug.value = 'about/me';
+      slug.dispatchEvent(new win.Event('input', { bubbles: true }));
+      assert.equal(getCurrentMeta().slug, 'about/me');
+      const { takeOver, calls } = setup(panel, { meta: { slug: 'about' } });
+      const out = await takeOver.save('doc_p', 'about/me', async () => { throw refusal(); });
+      assert.deepEqual(out, { done: true });
+      assert.equal(calls.asked, 1);
+      assert.equal(getCurrentMeta().slug, 'about');
+      assert.equal(slug.value, 'about');
+      assert.deepEqual(calls.notes, ['Not moved: the page at /about/me/ stays as it is.']);
+      assert.equal(calls.saveAgain, 1);
+    } finally {
+      delete document.activeElement;
+    }
+  });
+
+  it('Replace: sent again with takeOver: true', async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about/me' }, LIST);
+    const { takeOver } = setup(panel, { meta: { slug: 'about' } }, { answer: true });
+    const sent = [];
+    const out = await takeOver.save('doc_p', 'about/me', async (extra) => {
+      sent.push(extra);
+      if (!extra.takeOver) throw refusal();
+      return { id: 'doc_p' };
+    });
+    assert.deepEqual(out, { saved: { id: 'doc_p' } });
+    assert.deepEqual(sent, [{}, { takeOver: true }]);
+  });
+
+  it("the page's own stored address is refused: Cancel saves nothing more and auto-save stops asking until it changes", async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about', status: 'published' }, LIST);
+    const { takeOver, calls } = setup(panel, { meta: { slug: 'about' } });
+    const out = await takeOver.save('doc_p', 'about', async () => { throw refusal('/about/'); });
+    assert.deepEqual(out, { done: false });
+    assert.equal(calls.saveAgain, 0);
+    assert.deepEqual(calls.errors, ["Not saved: the page at /about/ wasn't made by Vanilla Press. Publish or Update to replace it, or change the address."]);
+    // Auto-save: held, not asked again
+    assert.equal(takeOver.blocked('doc_p', 'about'), calls.errors[0]);
+    assert.equal(takeOver.blocked('doc_p', 'about/new'), null);
+    assert.equal(takeOver.blocked('doc_other', 'about'), null);
+    // Publish / Update: asked again
+    takeOver.forget('doc_p');
+    assert.equal(takeOver.blocked('doc_p', 'about'), null);
+    assert.equal(calls.asked, 1);
+  });
+
+  it('while its question is open, other saves are held', async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about' }, LIST);
+    let release;
+    const takeOver = createTakeOverSave({
+      ask: () => new Promise((r) => { release = r; }),
+      getDocument: async () => ({ meta: { slug: 'about' } }), currentDocId: () => 'doc_p',
+      keepSlug: () => {}, addNote: () => {}, showError: () => {}, saveAgain: async () => true,
+    });
+    const pending = takeOver.save('doc_p', 'about/me', async () => { throw refusal(); });
+    await tick();
+    assert.equal(takeOver.waiting('doc_p'), true);
+    assert.equal(takeOver.waiting('doc_other'), false);
+    release(true);
+    await pending.catch(() => {});
+    assert.equal(takeOver.waiting('doc_p'), false);
+    void panel;
+  });
+
+  it('any other error is thrown as it was', async () => {
+    const panel = await mount({ collection: 'pages', slug: 'about' }, LIST);
+    const { takeOver, calls } = setup(panel, { meta: { slug: 'about' } });
+    const err = Object.assign(new Error('x'), { status: 422, data: {} });
+    await assert.rejects(takeOver.save('doc_p', 'about', async () => { throw err; }), err);
+    assert.equal(calls.asked, 0);
+  });
+});

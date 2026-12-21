@@ -420,8 +420,9 @@ export class MetaPanel extends HTMLElement {
     const buildStatus = this.querySelector('[data-build-status]');
 
     try {
-      // Save current state first (stops here if it is in conflict with disk)
-      if (!(await saveDocument())) return;
+      // Save current state first (stops here if it is in conflict with disk); a held
+      // address is asked about again
+      if (!(await saveDocument({ askAgain: !isPublished }))) return;
 
       const update = isPublished
         ? { status: 'draft', published: undefined } // Unpublish: set to draft
@@ -706,6 +707,17 @@ export class MetaPanel extends HTMLElement {
     if (input) input.readOnly = field.readOnly;
     this._addressHint = field.hint;
     this.renderAddressHint(null);
+  }
+
+  /**
+   * Show `meta`'s address in the URL field even while it has focus (the
+   * editor put the stored address back after a refused move).
+   * @param {Object} meta
+   */
+  showAddress(meta) {
+    const input = this.querySelector('#meta-slug');
+    if (input) input.value = addressField(meta, this._collections).value;
+    this.syncFromMeta(meta);
   }
 
   /**

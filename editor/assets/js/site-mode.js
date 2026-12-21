@@ -497,7 +497,8 @@ async function runAction(action, { deleteBluesky } = {}) {
   cancelLive();
   try {
     // Save first (creates a new post; stops on a conflict or a rejected save)
-    if (!(await saveDocument())) {
+    // Publish / Update ask again about a page Vanilla Press didn't make at a held address
+    if (!(await saveDocument({ askAgain: action !== 'unpublish' }))) {
       const what = { publish: 'published', update: 'updated', unpublish: 'unpublished' }[action];
       show(els.actionState, `Not ${what}: the post is not saved`, 'error');
       return;
@@ -689,7 +690,7 @@ async function onPrimary() {
   if (SITE) return runAction(action);
   // Already checked: the panel's toggle must not ask again
   if (action === 'publish') return document.querySelector('meta-panel')?.togglePublish({ altChecked: true });
-  return saveDocument(); // a published post's edits already sync when saved
+  return saveDocument({ askAgain: true }); // a published post's edits already sync when saved
 }
 
 /**

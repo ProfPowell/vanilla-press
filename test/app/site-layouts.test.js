@@ -138,3 +138,18 @@ describe('siteLayouts', () => {
     assert.deepEqual(post.slots.map((s) => s.name), ['aside']);
   });
 });
+
+describe('layoutShowsContent lives with the layout code; the editor re-exports it', () => {
+  it('src/app/layout-content.js is the one the editor offers', async () => {
+    const src = await import('../../src/app/layout-content.js');
+    const view = await import('../../editor/assets/js/settings-view.js');
+    assert.equal(view.layoutShowsContent, src.layoutShowsContent);
+    assert.equal(src.layoutShowsContent('<main>${content}</main>'), true);
+  });
+
+  it('site-layouts.js does not import editor code', async () => {
+    const { readFileSync } = await import('node:fs');
+    const text = readFileSync(new URL('../../src/app/site-layouts.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /from '[^']*editor\//);
+  });
+});

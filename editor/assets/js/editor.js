@@ -60,7 +60,8 @@ import './components/save-bar.js';
 import { initPatterns } from './patterns.js';
 import { enabledDescriptors, unrepresentable, withoutDropped } from './component-model.js';
 import { initSiteMode } from './site-mode.js';
-import { saveErrorMessage, SITE, withTakeOver, TAKE_OVER_DECLINED } from './site-context.js';
+import { saveErrorMessage, SITE } from './site-context.js';
+import { createTakeOverSave } from './take-over-save.js';
 import { openDraftStore, createEditorDrafts } from './drafts/post-editor-drafts.js';
 
 // Re-export meta-state functions for convenience
@@ -672,9 +673,11 @@ function noticesMessage(saved) {
 /**
  * Save the current document to the API.
  * Does nothing while the document is in conflict with its file on disk.
+ * @param {{ askAgain?: boolean }} [options] - Publish / Update: ask again about a page
+ *   Vanilla Press didn't make at a held address (auto-save doesn't)
  * @returns {Promise<boolean>} true when saved (and synced)
  */
-export async function saveDocument() {
+export async function saveDocument({ askAgain = false } = {}) {
   if (!editorView) return false;
   // Another tab edits this post: saving from here would overwrite its work
   if (postDrafts && !postDrafts.canSave()) return false;
@@ -693,7 +696,14 @@ export async function saveDocument() {
     postDrafts?.saveWarning(conflicts.get(docId));
     return false;
   }
-  if (takeOverAsking) return false; // the open question's save goes on when it is answered
+  if (takeOver.waiting(docId)) return false; // the open question's save goes on when it is answered
+  if (askAgain) takeOver.forget(docId);
+  const held = takeOver.blocked(docId, getCurrentMeta().slug);
+  if (held) {
+    // This address was refused (its page isn't Vanilla Press's): not sent again until it changes
+    setSaveStatus('error', held);
+    return false;
+  }
 
   setSaveStatus('saving');
 
@@ -710,12 +720,9 @@ export async function saveDocument() {
       return request.finally(() => { if (inFlight === request) inFlight = null; });
     };
     // A published page moved onto a page Vanilla Press didn't make: ask before replacing it
-    let refusedUrl = '';
-    const saved = await withTakeOver(send, (question) => {
-      refusedUrl = question.url;
-      return askTakeOver(question);
-    });
-    if (saved === TAKE_OVER_DECLINED) return keepAddress(docId, meta.slug, refusedUrl);
+    const out = await takeOver.save(docId, meta.slug, send);
+    if (!out.saved) return out.done;
+    const { saved } = out;
     postDrafts?.saveConfirmed(token, { docId, updated: saved?.meta?.updated ?? null, meta: saved?.meta ?? meta, blocks, regions })?.then(versionsChanged);
     applyDropped(saved?.dropped);
     setSaveStatus('saved', noticesMessage(saved));
@@ -730,53 +737,25 @@ export async function saveDocument() {
 /** The in-flight update, so a tab handing editing on can wait for it. */
 let inFlight = null;
 
-/** A save's take-over question is open: no other save runs until it is answered. */
-let takeOverAsking = false;
-
-/**
- * Ask (in the editor's confirm panel) whether to replace a page Vanilla Press
- * didn't make at the post's new address. Without the panel: no.
- * @param {{ heading: string, body: string, confirm: string }} question
- * @returns {Promise<boolean>}
- */
-async function askTakeOver(question) {
-  const confirm = document.querySelector('confirm-panel[data-confirm]');
-  if (!confirm) return false;
-  takeOverAsking = true;
-  try {
-    return await confirm.ask(question);
-  } finally {
-    takeOverAsking = false;
-  }
-}
-
-/**
- * Cancel on the take-over question: nothing was replaced, and the page stays
- * at its stored address (asking again on every auto-save would never end);
- * the rest of the edit is saved there.
- * @param {string} docId
- * @param {string} refused - the slug that was refused
- * @param {string} url - the refused page's URL
- * @returns {Promise<boolean>}
- */
-async function keepAddress(docId, refused, url) {
-  let stored;
-  try {
-    stored = await api.getDocument(docId);
-  } catch (err) {
-    handleSaveError(docId, err);
-    return false;
-  }
-  if (getCurrentDocId() !== docId) return false;
-  const now = getCurrentMeta();
-  if (now.slug === refused) {
-    setCurrentMeta({ slug: stored.meta.slug });
+/** Saves refused because a page Vanilla Press didn't make is at the address (take-over-save.js). */
+const takeOver = createTakeOverSave({
+  ask: async (question) => {
+    const confirm = document.querySelector('confirm-panel[data-confirm]');
+    return Boolean(confirm && await confirm.ask(question));
+  },
+  getDocument: (docId) => api.getDocument(docId),
+  currentDocId: () => getCurrentDocId(),
+  keepSlug: (slug) => {
+    setCurrentMeta({ slug });
     slugHandEdited = handEditedOnLoad(getCurrentMeta());
-    window.__onMetaUpdate?.(getCurrentMeta());
-  }
-  addSaveNote(`Not moved: the page at ${url} stays as it is.`);
-  return saveDocument();
-}
+    const panel = document.querySelector('meta-panel');
+    if (panel?.showAddress) panel.showAddress(getCurrentMeta());
+    else window.__onMetaUpdate?.(getCurrentMeta());
+  },
+  addNote: addSaveNote,
+  showError: (text) => setSaveStatus('error', text),
+  saveAgain: () => saveDocument(),
+});
 
 /** The in-flight create, so rapid auto-saves create one document, not several. */
 let creating = null;

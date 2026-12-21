@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
-import { layoutShowsContent } from '../../editor/assets/js/settings-view.js';
+import { layoutShowsContent } from './layout-content.js';
 
 export const OLD_COOK_MESSAGE =
   "This site's Cook is too old for layouts built on other layouts; update cook-ssg";

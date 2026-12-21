@@ -7,6 +7,7 @@
  */
 
 import { collectionOutput, isValidAddress, HOME_SLUG } from '../../../src/sync/paths.js';
+import { layoutShowsContent } from '../../../src/app/layout-content.js';
 import { mediaFileOf } from '../../../src/media/usage.js';
 import { validAccess } from '../../../src/schema/content-schema.js';
 import { SAFE_ID, ADJUST_ID } from '../../../src/themes/theme-setting.js';
@@ -125,15 +126,8 @@ export function addressInput(text) {
   return isValidAddress(slug) ? { slug, error: null } : { slug: null, error: ADDRESS_ERROR };
 }
 
-/**
- * Whether a layout's HTML places the page's text (`${content}`, outside comments).
- * @param {string} layoutHtml
- * @returns {boolean}
- */
-export function layoutShowsContent(layoutHtml) {
-  if (typeof layoutHtml !== 'string') return false;
-  return /\$\{\s*content\s*\}/.test(layoutHtml.replace(/<!--[\s\S]*?-->/g, ''));
-}
+/** Whether a layout's HTML places the page's text (`${content}`); see src/app/layout-content.js. */
+export { layoutShowsContent };
 
 const NO_CONTENT_NOTE = "This layout doesn't show the page's text.";
 

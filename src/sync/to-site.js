@@ -16,7 +16,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync } from 'node:f
 import { dirname, join, sep } from 'node:path';
 import { render, renderRegions } from '../renderers/html.js';
 import { frontMatter, readVpId } from './front-matter.js';
-import { collectionOutput, outputPaths, postUrlPath, isValidAddress } from './paths.js';
+import { collectionOutput, outputPaths, postUrlPath, isValidAddress, RESERVED_COLLECTIONS } from './paths.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { readManifest, writeManifest, sha1 } from './manifest.js';
 
@@ -77,9 +77,6 @@ export function changedOnDisk(ws, docId, jsonRelPath) {
   if (!entry || entry.json !== jsonRelPath) return true;
   return fileHash(ws, jsonRelPath) !== entry.jsonHash;
 }
-
-/** Collection names that would collide with Cook's own src/ directories. */
-const RESERVED_COLLECTIONS = new Set(['layouts', 'includes', 'components', 'media', 'assets', 'catalogs']);
 
 function validSegment(v) {
   return typeof v === 'string' && v !== '' && !/[/\\]/.test(v) && !v.includes('..') && !v.startsWith('.');
@@ -151,6 +148,21 @@ function previousPaths(manifest, docId, previousDoc, collectionsConfig) {
   return null;
 }
 
+/**
+ * For a published page at an address other than home, the `src/<address>.html` Cook
+ * would also serve at the page's URL (`src/colophon.html` and `src/colophon/index.html`
+ * are both `/colophon/`); null for anything else.
+ * @param {Object} doc
+ * @param {Object} [collectionsConfig]
+ * @returns {string|null}
+ */
+export function sameUrlPage(doc, collectionsConfig) {
+  if (doc?.meta?.collection !== 'pages') return null;
+  const { html } = outputPaths(doc, collectionsConfig);
+  if (!html || html === 'src/index.html') return null;
+  return `${html.slice(0, -'/index.html'.length)}.html`;
+}
+
 /** A rendered <code-block>: open tag, then its HTML-escaped (&, <, >) code. */
 const CODE_BLOCK = /(<code-block\b)([^>]*>)([\s\S]*?)(<\/code-block>)/g;
 
@@ -205,7 +217,9 @@ function removeFile(ws, rel, removed) {
  * slug/collection (not a reserved name) and output path; the target JSON
  * (and, on a rename, the old JSON this document owns) unchanged on disk; and
  * an HTML target that is either absent, this document's own page (its
- * `vp_id`), or, with `takeOver`, a page Vanilla Press didn't write. Writes nothing.
+ * `vp_id`), or, with `takeOver`, a page Vanilla Press didn't write. A page's
+ * `src/<address>.html` (sameUrlPage, the same URL) is checked the same way: with
+ * `takeOver` a hand-written one is removed by syncDocument. Writes nothing.
  * @param {import('../workspace/workspace.js').Workspace} ws
  * @param {Object} doc
  * @param {{ collectionsConfig?: Object, previousDoc?: Object, takeOver?: boolean }} [options] - previousDoc: the stored
@@ -234,11 +248,13 @@ export function checkSync(ws, doc, { collectionsConfig, previousDoc, takeOver = 
     throw new SyncConflictError(previous.json);
   }
 
-  if (paths.html) {
-    const owner = htmlOwner(ws, paths.html);
-    if (owner === undefined || owner === doc.id) return;
-    if (owner) throw new Error(`Output path ${paths.html} is already used by document ${owner}`);
-    if (!takeOver) throw new NotOurPageError(paths.html, postUrlPath(doc, collectionsConfig));
+  // The target and, for a page, the `src/<address>.html` that would serve the same URL.
+  for (const rel of [paths.html, sameUrlPage(doc, collectionsConfig)]) {
+    if (!rel) continue;
+    const owner = htmlOwner(ws, rel);
+    if (owner === undefined || owner === doc.id) continue;
+    if (owner) throw new Error(`Output path ${rel} is already used by document ${owner}`);
+    if (!takeOver) throw new NotOurPageError(rel, postUrlPath(doc, collectionsConfig));
   }
 }
 
@@ -306,6 +322,9 @@ export function syncDocument(ws, doc, { collectionsConfig, previousDoc, render: 
   if (paths.html) {
     writeFileAtomic(join(ws.siteDir, paths.html), htmlText);
     written.push(paths.html);
+    // A hand-written page at the same URL was taken over (checkSync): only this page serves it now.
+    const twin = sameUrlPage(doc, collectionsConfig);
+    if (takeOver && twin && htmlOwner(ws, twin) === null) removeFile(ws, twin, removed);
   }
 
   if (previous) {

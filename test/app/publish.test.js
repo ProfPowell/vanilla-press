@@ -1080,6 +1080,78 @@ describe('app routes', () => {
     assert.ok(!existsSync(join(fx.site, 'src/about/index.html')));
   });
 
+  test('publishing a page next to a hand-written src/<address>.html asks first (409); take over removes it (I2)', async () => {
+    await open();
+    write(fx.site, 'src/colophon.html', '<h1>Hand-written colophon</h1>\n');
+    git(fx.site, 'add', 'src/colophon.html');
+    git(fx.site, 'commit', '-m', 'hand-written colophon');
+    git(fx.site, 'push');
+    assert.equal((await createPage('colophon')).status, 201);
+    const asked = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST' });
+    assert.equal(asked.status, 409, JSON.stringify(asked.data));
+    assert.deepEqual(asked.data, {
+      code: 'take-over', url: '/colophon/',
+      error: "There's already a page at /colophon/ that Vanilla Press didn't make. Replace it with this one?",
+    });
+    assert.ok(!existsSync(join(fx.site, 'src/colophon/index.html')));
+    assert.equal(readFileSync(join(fx.site, 'src/colophon.html'), 'utf8'), '<h1>Hand-written colophon</h1>\n');
+
+    const res = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST', body: { takeOver: true } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.ok(!existsSync(join(fx.site, 'src/colophon.html')));
+    assert.match(readFileSync(join(fx.site, 'src/colophon/index.html'), 'utf8'), /vp_id: "doc_about001"/);
+    const files = remoteFiles().filter((f) => f.startsWith('src/colophon'));
+    assert.deepEqual(files, ['src/colophon/index.html']);
+    assert.equal(git(fx.site, 'status', '--porcelain', '--', 'src'), '');
+  });
+
+  test('a take over of src/<address>.html whose build fails puts it back (I2)', async () => {
+    await open();
+    write(fx.site, 'src/colophon.html', '<h1>Hand-written colophon</h1>\n');
+    assert.equal((await createPage('colophon')).status, 201);
+    write(fx.site, 'build.js', BUILD_FAIL);
+    const res = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST', body: { takeOver: true } });
+    assert.equal(res.status, 422, JSON.stringify(res.data));
+    assert.equal(readFileSync(join(fx.site, 'src/colophon.html'), 'utf8'), '<h1>Hand-written colophon</h1>\n');
+    assert.ok(!existsSync(join(fx.site, 'src/colophon/index.html')));
+  });
+
+  test('publishing a post over a hand-written file is still refused with a 422 (M5)', async () => {
+    await open();
+    write(fx.site, 'src/posts/hello.html', '<h1>Hand-written hello</h1>\n');
+    const res = await api(`/api/sites/${siteId}/documents/${ID}/publish`, { method: 'POST' });
+    assert.equal(res.status, 422, JSON.stringify(res.data));
+    assert.match(res.data.error, /^Not saved: Refusing to overwrite src\/posts\/hello\.html/);
+    const taken = await api(`/api/sites/${siteId}/documents/${ID}/publish`, { method: 'POST', body: { takeOver: true } });
+    assert.equal(taken.status, 422, JSON.stringify(taken.data));
+    assert.equal(readFileSync(join(fx.site, 'src/posts/hello.html'), 'utf8'), '<h1>Hand-written hello</h1>\n');
+  });
+
+  test('unpublishing a page at a nested address removes it from the live site (C1)', async () => {
+    await open();
+    assert.equal((await createPage('about')).status, 201);
+    const pub = await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST' });
+    assert.equal(pub.status, 200, JSON.stringify(pub.data));
+    assert.ok(remoteFiles().includes('src/about/index.html'));
+    const un = await api(`/api/sites/${siteId}/documents/doc_about001/unpublish`, { method: 'POST' });
+    assert.equal(un.status, 200, JSON.stringify(un.data));
+    assert.ok(!remoteFiles().includes('src/about/index.html'), remoteFiles().join(' '));
+    assert.equal(git(fx.site, 'status', '--porcelain', '--', 'src'), '');
+  });
+
+  test('moving a published page under its old address, then Update: only the new page is live (C1)', async () => {
+    await open();
+    assert.equal((await createPage('about')).status, 201);
+    assert.equal((await api(`/api/sites/${siteId}/documents/doc_about001/publish`, { method: 'POST' })).status, 200);
+    const put = await api(`/api/sites/${siteId}/documents/doc_about001`, { method: 'PUT', body: { meta: { slug: 'about/me' } } });
+    assert.equal(put.status, 200, JSON.stringify(put.data));
+    const up = await api(`/api/sites/${siteId}/documents/doc_about001/update`, { method: 'POST' });
+    assert.equal(up.status, 200, JSON.stringify(up.data));
+    const files = remoteFiles().filter((f) => f.startsWith('src/about'));
+    assert.deepEqual(files, ['src/about/me/index.html']);
+    assert.equal(git(fx.site, 'status', '--porcelain', '--', 'src'), '');
+  });
+
   test('live check after Update compares with the page that Update built, even if dist changes later', async () => {
     let body = '';
     await open({ fetchImpl: async () => new Response(body, { status: 200 }) });

@@ -569,6 +569,33 @@ describe('take over', () => {
     assert.match(readFileSync(p('src/about/index.html'), 'utf8'), /owned/);
   });
 
+  it('a hand-written src/<address>.html (the same URL) asks too; takeOver removes it (I2)', () => {
+    mkdirSync(p('src'), { recursive: true });
+    writeFileSync(p('src/colophon.html'), '<p>hand written colophon</p>\n');
+    const doc = page('colophon');
+    assert.throws(() => checkSync(ws, doc, {}), (e) => e instanceof NotOurPageError &&
+      e.path === 'src/colophon.html' && e.url === '/colophon/');
+    assert.throws(() => syncDocument(ws, doc, {}), NotOurPageError);
+    assert.ok(!existsSync(p('src/colophon/index.html')));
+    assert.equal(readFileSync(p('src/colophon.html'), 'utf8'), '<p>hand written colophon</p>\n');
+    const res = syncDocument(ws, doc, { takeOver: true });
+    assert.ok(res.written.includes('src/colophon/index.html'));
+    assert.ok(res.removed.includes('src/colophon.html'));
+    assert.ok(!existsSync(p('src/colophon.html')));
+  });
+
+  it('a src/<address>.html another document owns refuses, even with takeOver (I2)', () => {
+    mkdirSync(p('src'), { recursive: true });
+    writeFileSync(p('src/colophon.html'), '---\nvp_id: "doc_owner01"\n---\n<p>owned</p>\n');
+    assert.throws(() => checkSync(ws, page('colophon'), { takeOver: true }), /src\/colophon\.html is already used by document doc_owner01/);
+  });
+
+  it('the home page has no same-URL sibling to check (I2)', () => {
+    mkdirSync(p('src'), { recursive: true });
+    writeFileSync(p('src.html'), '<p>not a page</p>\n');
+    assert.equal(checkSync(ws, page('index'), {}), undefined);
+  });
+
   it('moving a page under its old address', () => {
     const doc = page('about');
     syncDocument(ws, doc, {});

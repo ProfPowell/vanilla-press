@@ -9,7 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectionOutput } from '../sync/paths.js';
+import { collectionOutput, RESERVED_COLLECTIONS } from '../sync/paths.js';
 import { readManifest } from '../sync/manifest.js';
 import { readVpId } from '../sync/front-matter.js';
 import { GitNotConnectedError } from '../git/git.js';
@@ -80,11 +80,16 @@ function collectionDirs(ws, collectionsConfig) {
   return dirs;
 }
 
-/** True when `path` is an `.html` file a collection with one of `dirs` writes (`''`: directly in src/). */
+/**
+ * True when `path` is an `.html` file a collection with one of `dirs` writes. `''` (pages)
+ * matches any `.html` under src/ outside Cook's own folders (src/media, src/layouts, ...):
+ * a page may sit at any address (`src/about/index.html`, `src/about/me/index.html`); the
+ * caller's `vp_id` check keeps it to this document's files.
+ */
 function inCollectionDirs(path, dirs) {
   if (!path.endsWith('.html')) return false;
   for (const dir of dirs) {
-    if (dir === '' ? /^src\/[^/]+$/.test(path) : path.startsWith(`src/${dir}/`)) return true;
+    if (dir === '' ? path.startsWith('src/') && !RESERVED_COLLECTIONS.has(path.split('/')[1]) : path.startsWith(`src/${dir}/`)) return true;
   }
   return false;
 }

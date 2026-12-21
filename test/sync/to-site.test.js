@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveWorkspace } from '../../src/workspace/workspace.js';
 import {
-  syncDocument, unsyncDocument, changedOnDisk, recordSynced, readManifest, SyncConflictError, checkSync,
+  syncDocument, unsyncDocument, changedOnDisk, recordSynced, readManifest, writeManifest, SyncConflictError, checkSync,
 } from '../../src/sync/to-site.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -110,10 +110,11 @@ describe('syncDocument', () => {
 
   it('refuses to overwrite a foreign HTML file', () => {
     mkdirSync(p('src'), { recursive: true });
-    writeFileSync(p('src/about.html'), 'mine');
+    mkdirSync(p('src/about'), { recursive: true });
+    writeFileSync(p('src/about/index.html'), 'mine');
     const doc = mk(simple(), { collection: 'pages', slug: 'about' });
-    assert.throws(() => syncDocument(ws, doc, {}), /Refusing to overwrite src\/about\.html: not written by Vanilla Press/);
-    assert.equal(readFileSync(p('src/about.html'), 'utf8'), 'mine');
+    assert.throws(() => syncDocument(ws, doc, {}), /Refusing to overwrite src\/about\/index\.html: not written by Vanilla Press/);
+    assert.equal(readFileSync(p('src/about/index.html'), 'utf8'), 'mine');
   });
 
   it('is deterministic with tabs', () => {
@@ -168,12 +169,12 @@ describe('fix round 1', () => {
   it('another document claiming the HTML path is a collision', () => {
     const a = mk(simple(), { collection: 'pages', slug: 'about' });
     syncDocument(ws, a, {});
-    const html = readFileSync(p('src/about.html'), 'utf8');
-    const b = { ...mk(simple(), { collection: 'notes', slug: 'about' }), id: 'doc_other' };
-    const cfg = { notes: { path: '' } };
+    const html = readFileSync(p('src/about/index.html'), 'utf8');
+    const b = { ...mk(simple(), { collection: 'notes', slug: 'index' }), id: 'doc_other' };
+    const cfg = { notes: { path: 'about' } };
     assert.throws(() => syncDocument(ws, b, { collectionsConfig: cfg }), /already used by document doc_simple01/);
-    assert.equal(readFileSync(p('src/about.html'), 'utf8'), html);
-    assert.ok(!existsSync(p('content/notes/about.json')));
+    assert.equal(readFileSync(p('src/about/index.html'), 'utf8'), html);
+    assert.ok(!existsSync(p('content/notes/index.json')));
   });
 
   it('removal skips an HTML file another document owns (its vp_id)', () => {
@@ -505,5 +506,32 @@ describe('syncDocument layouts, regions, imageAlt', () => {
     syncDocument(ws, doc, {});
     assert.ok(!read().includes('${'));
     assert.ok(read().includes('$<!---->{x}'));
+  });
+});
+
+describe('page addresses', () => {
+  const page = (slug) => mk(fixture('simple-post.json'), { collection: 'pages', slug, status: 'published' });
+  it('rejects multi-segment slugs outside pages', () => {
+    assert.throws(() => checkSync(ws, mk(simple(), { slug: 'a/b' }), {}), /Invalid slug\/collection/);
+  });
+  it('accepts a multi-segment page and rejects a bad address', () => {
+    const res = syncDocument(ws, page('a/b'), {});
+    assert.deepEqual(res.written.sort(), ['content/pages/a--b.json', 'src/a/b/index.html']);
+    assert.throws(() => checkSync(ws, page('a--b'), {}), /Invalid slug\/collection/);
+    assert.throws(() => checkSync(ws, page('a/../b'), {}), /Invalid slug\/collection/);
+  });
+  it('moves a page written at src/about.html to src/about/index.html', () => {
+    const doc = page('about');
+    syncDocument(ws, doc, {});
+    // simulate the old layout recorded in the manifest
+    mkdirSync(p('src'), { recursive: true });
+    writeFileSync(p('src/about.html'), readFileSync(p('src/about/index.html')));
+    const manifest = readManifest(ws);
+    manifest.documents[doc.id].html = 'src/about.html';
+    writeManifest(ws, manifest);
+    const res = syncDocument(ws, doc, {});
+    assert.ok(existsSync(p('src/about/index.html')));
+    assert.ok(!existsSync(p('src/about.html')));
+    assert.deepEqual(res.removed, ['src/about.html']);
   });
 });

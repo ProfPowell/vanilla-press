@@ -16,7 +16,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync } from 'node:f
 import { dirname, join, sep } from 'node:path';
 import { render, renderRegions } from '../renderers/html.js';
 import { frontMatter, readVpId } from './front-matter.js';
-import { collectionOutput, outputPaths } from './paths.js';
+import { collectionOutput, outputPaths, isValidAddress } from './paths.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { readManifest, writeManifest, sha1 } from './manifest.js';
 
@@ -59,6 +59,11 @@ function validSegment(v) {
   return typeof v === 'string' && v !== '' && !/[/\\]/.test(v) && !v.includes('..') && !v.startsWith('.');
 }
 
+/** Pages take a multi-segment address; every other collection a single safe segment. */
+function validSlug(slug, collection) {
+  return collection === 'pages' ? isValidAddress(slug) : validSegment(slug);
+}
+
 function validOutputPath(path) {
   const dir = path.replace(/^\/+|\/+$/g, '');
   if (dir === '') return true;
@@ -68,7 +73,7 @@ function validOutputPath(path) {
 /** True when the document's slug, collection and output path are all safe. */
 function validTarget(doc, collectionsConfig) {
   const { slug, collection } = doc?.meta || {};
-  return validSegment(slug) && validSegment(collection) &&
+  return validSlug(slug, collection) && validSegment(collection) &&
     validOutputPath(collectionOutput(collection, collectionsConfig).path);
 }
 
@@ -183,9 +188,8 @@ function removeFile(ws, rel, removed) {
  */
 export function checkSync(ws, doc, { collectionsConfig, previousDoc } = {}) {
   const { slug, collection } = doc.meta;
-  for (const v of [slug, collection]) {
-    if (!validSegment(v)) throw new Error(`Invalid slug/collection: ${v}`);
-  }
+  if (!validSlug(slug, collection)) throw new Error(`Invalid slug/collection: ${slug}`);
+  if (!validSegment(collection)) throw new Error(`Invalid slug/collection: ${collection}`);
   if (RESERVED_COLLECTIONS.has(collection)) throw new Error(`Reserved collection name: ${collection}`);
   const { path: outPath } = collectionOutput(collection, collectionsConfig);
   if (!validOutputPath(outPath)) throw new Error(`Invalid output path: ${outPath}`);

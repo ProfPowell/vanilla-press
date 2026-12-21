@@ -21,15 +21,57 @@ export function collectionOutput(collection, collectionsConfig = {}) {
   };
 }
 
+/** Slug of a site's home page; its address is the empty string. */
+export const HOME_SLUG = 'index';
+
+const ADDRESS_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/;
+const MAX_SEGMENT = 80;
+const MAX_SEGMENTS = 8;
+
+/**
+ * True when `slug` is a valid page address: `index` (home) or 1-8 segments
+ * joined by `/`, each matching `[a-z0-9][a-z0-9._-]*`, at most 80 chars, no
+ * `--`. `index` is only valid as the whole slug.
+ * @param {unknown} slug
+ * @returns {boolean}
+ */
+export function isValidAddress(slug) {
+  if (typeof slug !== 'string' || slug === '') return false;
+  if (slug === HOME_SLUG) return true;
+  const segments = slug.split('/');
+  if (segments.length > MAX_SEGMENTS) return false;
+  return segments.every((seg) =>
+    seg.length <= MAX_SEGMENT && ADDRESS_SEGMENT.test(seg) && !seg.includes('--') && seg !== HOME_SLUG);
+}
+
+/**
+ * The address a page slug is served at, without slashes at the ends:
+ * `index` gives `''`.
+ * @param {string} slug
+ * @returns {string}
+ */
+export function pageAddress(slug) {
+  return slug === HOME_SLUG ? '' : slug;
+}
+
 /**
  * Site-relative output paths for a document.
- * `html` is null unless the document is published.
+ * `html` is null unless the document is published. Pages live at their
+ * address (`src/<address>/index.html`, home `src/index.html`) and their JSON
+ * name writes `/` as `--`.
  * @param {{ meta: { slug: string, collection: string, status: string } }} doc
  * @param {Object} [collectionsConfig]
  * @returns {{ json: string, html: string|null }}
  */
 export function outputPaths(doc, collectionsConfig) {
   const { slug, collection, status } = doc.meta;
+  if (collection === 'pages') {
+    const address = pageAddress(slug);
+    return {
+      json: `content/pages/${slug.replaceAll('/', '--')}.json`,
+      html: status === 'published' ? `src/${address ? address + '/' : ''}index.html` : null,
+    };
+  }
   const { path } = collectionOutput(collection, collectionsConfig);
   const dir = path.replace(/^\/+|\/+$/g, '');
   return {
@@ -39,14 +81,18 @@ export function outputPaths(doc, collectionsConfig) {
 }
 
 /**
- * Site-relative URL of a document's page, e.g. `/posts/hello/`; pages
- * (path `''`) give `/hello/`. Shared with the editor (served from /src/).
+ * Site-relative URL of a document's page, e.g. `/posts/hello/`; a page is at
+ * its address (`/a/b/`, home `/`). Shared with the editor (served from /src/).
  * @param {{ meta: { slug: string, collection: string } }} doc
  * @param {Object} [collectionsConfig]
  * @returns {string}
  */
 export function postUrlPath(doc, collectionsConfig) {
   const { slug, collection } = doc.meta;
+  if (collection === 'pages') {
+    const address = pageAddress(slug);
+    return address ? `/${address}/` : '/';
+  }
   const dir = collectionOutput(collection, collectionsConfig).path.replace(/^\/+|\/+$/g, '');
   return `/${dir ? dir + '/' : ''}${slug}/`;
 }

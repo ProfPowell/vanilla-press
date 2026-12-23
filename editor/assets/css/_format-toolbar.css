@@ -118,6 +118,17 @@
   outline-offset: -2px;
 }
 
+/* A shortcut, at the end of its entry (Emoji…, Symbol…) */
+.format-toolbar-menu .format-toolbar-shortcut {
+  margin-inline-start: auto;
+  padding-inline-start: var(--size-m);
+  font-family: inherit;
+  font-size: var(--font-size-xs, 0.75rem);
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+}
+
 .format-toolbar-menu [aria-disabled="true"] {
   color: var(--color-text-subtle);
   cursor: not-allowed;

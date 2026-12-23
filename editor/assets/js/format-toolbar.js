@@ -13,7 +13,7 @@ import { formatItems, wrapInComponent, linkHref, setLink, removeLink } from './m
 import { initialAttrs } from './component-model.js';
 import { normalizeLinkUrl } from './link-url.js';
 import { placePopover } from './popover-place.js';
-import { charActions, canInsertChar } from './chars/char-actions.js';
+import { charActions, canInsertChar, shortcutLabel, ariaShortcut, EMOJI_KEY, SYMBOL_KEY } from './chars/char-actions.js';
 
 export { normalizeLinkUrl };
 
@@ -64,10 +64,13 @@ const ICONS = {
 
 /** The last two More entries: a character in place of the selection. */
 const CHAR_ENTRIES = [
-  { id: 'emoji', text: 'Emoji\u2026', title: 'Insert an emoji', open: 'openEmoji' },
-  { id: 'symbol', text: 'Symbol\u2026', title: 'Insert a symbol or invisible space', open: 'openSymbols' },
-].map(({ open, ...e }) => ({
+  { id: 'emoji', text: 'Emoji\u2026', title: 'Insert an emoji', open: 'openEmoji', key: EMOJI_KEY },
+  { id: 'symbol', text: 'Symbol\u2026', title: 'Insert a symbol or invisible space', open: 'openSymbols', key: SYMBOL_KEY },
+].map(({ open, key, title, ...e }) => ({
   ...e,
+  shortcut: shortcutLabel(key),
+  aria: ariaShortcut(key),
+  title: `${title} (${shortcutLabel(key)})`,
   item: { command: (state) => canInsertChar(state) && !!charActions(), run: () => charActions()?.[open]() },
 }));
 
@@ -303,6 +306,13 @@ class FormatToolbarView {
       b.dataset.id = e.id;
       b.title = e.title;
       b.textContent = e.text;
+      if (e.shortcut) {
+        const kbd = document.createElement('kbd');
+        kbd.className = 'format-toolbar-shortcut';
+        kbd.textContent = e.shortcut;
+        b.append(' ', kbd);
+        b.setAttribute('aria-keyshortcuts', e.aria);
+      }
       b.entry = e;
       return b;
     }));

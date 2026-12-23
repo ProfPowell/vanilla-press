@@ -1,5 +1,7 @@
 /**
- * The Insert controls in both editors' bars:
+ * The Emoji and Symbols pickers, with no buttons of their own: the `/` menus,
+ * the format toolbar's More and the shortcuts (chars/char-actions.js) open
+ * them at the caret, through `openEmoji` / `openSymbols`.
  * - Emoji: Vanilla Breeze's <emoji-picker> (search, categories, recents).
  *   Its `emoji-picker:select` puts the emoji at the editor's caret.
  * - Symbols: a popover of the typographic characters and invisible spaces
@@ -7,16 +9,14 @@
  *   grid, Enter or a click inserts, Escape closes. Each shows its name and
  *   its `&reference;`.
  * A character goes where the editor's text caret (or text selection) is; with
- * a block selected, or no text place, nothing is inserted and a short note
- * says why.
+ * a block selected, or no text place, nothing is inserted and a note (for
+ * screen readers) says why. After an insert, Escape or a click outside,
+ * focus goes back to the editor.
  *
- * With `buttons: false` there are no visible triggers: the `/` menus and the
- * format toolbar's More open them (`openEmoji`, `openSymbols`, also found
- * through chars/char-actions.js), anchored at the caret. VB's <emoji-picker>
- * places its panel under its own trigger and returns focus to it on Escape,
- * so its trigger stays in the DOM, out of sight and out of the tab order
- * (`.char-insert-anchor`), moved to the caret before each open; when the
- * picker closes with focus there, focus goes back to the editor.
+ * VB's <emoji-picker> places its panel under its own trigger and returns
+ * focus to it on Escape, so its trigger stays in the DOM, out of sight and
+ * out of the tab order (`.char-insert-anchor`), moved to the caret before
+ * each open; when the picker closes with focus there, the editor takes it.
  *
  * @module editor/chars/char-insert
  */
@@ -39,15 +39,14 @@ export function insertChar(view, char) {
 }
 
 /**
- * Mount the Emoji and Symbols controls in `container`.
+ * Mount the Emoji and Symbols pickers in `container` (registered in
+ * chars/char-actions.js until `destroy`).
  * @param {HTMLElement} container
  * @param {object} opts
  * @param {() => import('prosemirror-view').EditorView|null} opts.getView
- * @param {boolean} [opts.buttons] - false: no visible triggers; open with
- *   `openEmoji()` / `openSymbols()`, at the caret
  * @returns {{ openEmoji(): void, openSymbols(): void, destroy(): void }}
  */
-export function mountCharInsert(container, { getView, buttons = true }) {
+export function mountCharInsert(container, { getView }) {
   const doc = container.ownerDocument;
   const el = (tag, attrs = {}, text) => {
     const node = doc.createElement(tag);
@@ -56,9 +55,8 @@ export function mountCharInsert(container, { getView, buttons = true }) {
     return node;
   };
 
-  // Why nothing was inserted: a short note beside the buttons
+  // Why nothing was inserted
   const note = el('span', { class: 'char-insert-note', role: 'status' });
-  if (!buttons) note.classList.add('is-buttonless');
   let noteTimer = null;
   const notify = (message) => {
     note.textContent = message;
@@ -85,43 +83,33 @@ export function mountCharInsert(container, { getView, buttons = true }) {
     }
   };
 
-  // EMOJI: VB's picker, with our trigger (without buttons: an anchor at the caret)
+  // EMOJI: VB's picker; its trigger is an invisible anchor at the caret.
+  // Not aria-hidden: VB focuses it for a moment on Escape (then it hands focus to the editor)
   const emoji = el('emoji-picker', { 'data-label-trigger': 'Insert emoji' });
-  const emojiTrigger = buttons
-    ? el('button', { type: 'button', class: 'ghost char-insert-btn', 'data-trigger': '', 'aria-label': 'Insert emoji', title: 'Insert emoji' }, '😀')
-    // Not aria-hidden: VB focuses it for a moment on Escape (then it hands focus to the editor)
-    : el('button', { type: 'button', class: 'char-insert-anchor', 'data-trigger': '', tabindex: '-1', 'aria-label': 'Insert emoji' });
+  const emojiTrigger = el('button', { type: 'button', class: 'char-insert-anchor', 'data-trigger': '', tabindex: '-1', 'aria-label': 'Insert emoji' });
   emoji.append(emojiTrigger);
   emoji.addEventListener('emoji-picker:select', (e) => { if (e.detail?.emoji) put(e.detail.emoji); });
-  if (!buttons) {
-    // Closed with Escape or a click outside: VB focuses its trigger; the writer goes back to the text
-    emoji.addEventListener('emoji-picker:close', () => {
-      setTimeout(() => {
-        const focus = doc.activeElement;
-        if (focus === emojiTrigger || focus === doc.body || !focus) getView()?.focus();
-      }, 0);
-    });
-  }
+  // Closed with Escape or a click outside: VB focuses its trigger; the writer goes back to the text
+  emoji.addEventListener('emoji-picker:close', () => {
+    setTimeout(() => {
+      const focus = doc.activeElement;
+      if (focus === emojiTrigger || focus === doc.body || !focus) getView()?.focus();
+    }, 0);
+  });
 
   const openEmoji = () => {
-    if (!buttons) {
-      const r = caretRect();
-      if (!r) return;
-      const s = emojiTrigger.style;
-      s.top = `${r.top}px`;
-      s.left = `${r.left}px`;
-      s.height = `${Math.max(1, r.bottom - r.top)}px`;
-    }
+    const r = caretRect();
+    if (!r) return;
+    const s = emojiTrigger.style;
+    s.top = `${r.top}px`;
+    s.left = `${r.left}px`;
+    s.height = `${Math.max(1, r.bottom - r.top)}px`;
     if (typeof emoji.open === 'function') emoji.open();
     else doc.defaultView?.customElements?.whenDefined('emoji-picker').then(() => emoji.open());
   };
 
   // SYMBOLS: our popover
   const panelId = `char-symbols-${Math.random().toString(36).slice(2, 8)}`;
-  const symbolsBtn = buttons ? el('button', {
-    type: 'button', class: 'ghost char-insert-btn', 'aria-label': 'Insert symbol', title: 'Insert symbol',
-    'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': panelId,
-  }, 'Ω') : null;
   const panel = el('div', { id: panelId, class: 'char-symbols', role: 'dialog', 'aria-label': 'Symbols', popover: 'auto' });
   const search = el('input', { type: 'search', class: 'char-symbols-search', placeholder: 'Search symbols…', 'aria-label': 'Search symbols' });
   const grid = el('div', { class: 'char-symbols-grid', role: 'grid', 'aria-label': 'Symbols' });
@@ -131,7 +119,7 @@ export function mountCharInsert(container, { getView, buttons = true }) {
 
   let cells = [];
   let active = 0;
-  /** Set while a chosen symbol is inserted: focus goes to the editor, not back to the button. */
+  /** Set while a chosen symbol is inserted (`put` gives the editor focus itself). */
   let inserting = false;
 
   const describe = (s) => `${s.name} · &${s.entity};`;
@@ -189,49 +177,33 @@ export function mountCharInsert(container, { getView, buttons = true }) {
   });
 
   const place = () => {
-    const width = panel.offsetWidth || 320;
-    if (!buttons) {
-      const r = caretRect();
-      if (!r) return;
-      const win = doc.defaultView;
-      const p = placePopover(r, { width, height: panel.offsetHeight },
-        { width: doc.documentElement.clientWidth, height: win?.innerHeight || doc.documentElement.clientHeight });
-      panel.style.top = `${p.top}px`;
-      panel.style.left = `${p.left}px`;
-      panel.style.maxHeight = p.maxHeight != null ? `${p.maxHeight}px` : '';
-      return;
-    }
-    const r = symbolsBtn.getBoundingClientRect();
-    panel.style.top = `${r.bottom + 4}px`;
-    panel.style.left = `${Math.max(8, Math.min(r.right - width, doc.documentElement.clientWidth - width - 8))}px`;
+    const r = caretRect();
+    if (!r) return;
+    const win = doc.defaultView;
+    const p = placePopover(r, { width: panel.offsetWidth || 320, height: panel.offsetHeight },
+      { width: doc.documentElement.clientWidth, height: win?.innerHeight || doc.documentElement.clientHeight });
+    panel.style.top = `${p.top}px`;
+    panel.style.left = `${p.left}px`;
+    panel.style.maxHeight = p.maxHeight != null ? `${p.maxHeight}px` : '';
   };
   const openSymbols = () => {
     if (panel.matches?.(':popover-open')) return;
-    if (!buttons && !caretRect()) return;
+    if (!caretRect()) return;
     search.value = '';
     draw();
     panel.showPopover?.();
     place();
     search.focus();
   };
-  symbolsBtn?.addEventListener('click', () => {
-    if (panel.matches?.(':popover-open')) { panel.hidePopover(); return; }
-    openSymbols();
-  });
   panel.addEventListener('toggle', (e) => {
-    const isOpen = e.newState === 'open';
-    symbolsBtn?.setAttribute('aria-expanded', String(isOpen));
-    if (isOpen) return;
-    // Closed with Escape or a click outside: back to the button (without one, to the text)
+    if (e.newState === 'open') return;
+    // Closed with Escape or a click outside: back to the text
     const focus = doc.activeElement;
-    if (!inserting && (panel.contains(focus) || focus === doc.body || !focus)) {
-      if (symbolsBtn) symbolsBtn.focus();
-      else getView()?.focus();
-    }
+    if (!inserting && (panel.contains(focus) || focus === doc.body || !focus)) getView()?.focus();
     inserting = false;
   });
 
-  const parts = [emoji, symbolsBtn, panel, note].filter(Boolean);
+  const parts = [emoji, panel, note];
   container.append(...parts);
   draw();
 

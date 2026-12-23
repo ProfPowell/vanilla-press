@@ -164,18 +164,11 @@ describe('mountCharInsert', async () => {
   const { charActions, setCharActions } = await import('../../editor/assets/js/chars/char-actions.js');
   const host = () => parseHTML('<!doctype html><html><body><div></div></body></html>').document.querySelector('div');
 
-  it('with buttons, shows the Emoji and Symbol triggers', () => {
+  it('renders no trigger buttons, and opens through openEmoji / openSymbols', () => {
     const box = host();
     const handle = mountCharInsert(box, { getView: () => null });
-    assert.equal(box.querySelectorAll('.char-insert-btn').length, 2);
     assert.equal(typeof handle.openEmoji, 'function');
     assert.equal(typeof handle.openSymbols, 'function');
-    handle.destroy();
-  });
-
-  it('with buttons: false, renders no trigger buttons', () => {
-    const box = host();
-    const handle = mountCharInsert(box, { getView: () => null, buttons: false });
     assert.equal(box.querySelectorAll('.char-insert-btn').length, 0);
     // The picker's own trigger stays (VB anchors and returns focus to it), out of sight and out of tab order
     const triggers = [...box.querySelectorAll('emoji-picker > button')];
@@ -188,10 +181,57 @@ describe('mountCharInsert', async () => {
   });
 
   it('registers itself for the menus, and unregisters on destroy', () => {
-    const handle = mountCharInsert(host(), { getView: () => null, buttons: false });
+    const handle = mountCharInsert(host(), { getView: () => null });
     assert.equal(charActions(), handle);
     handle.destroy();
     assert.equal(charActions(), null);
     setCharActions(null);
+  });
+});
+
+describe('the Emoji and Symbol shortcuts', async () => {
+  const { charKeymap, setCharActions, shortcutLabel, EMOJI_KEY, SYMBOL_KEY } = await import('../../editor/assets/js/chars/char-actions.js');
+
+  it('are Mod-Alt-e and Mod-Alt-s', () => {
+    assert.equal(EMOJI_KEY, 'Mod-Alt-e');
+    assert.equal(SYMBOL_KEY, 'Mod-Alt-s');
+    assert.deepEqual(Object.keys(charKeymap()).sort(), ['Mod-Alt-e', 'Mod-Alt-s']);
+  });
+
+  it('open the pickers from a collapsed caret mid-paragraph', () => {
+    const calls = [];
+    setCharActions({ openEmoji: () => calls.push('emoji'), openSymbols: () => calls.push('symbol') });
+    try {
+      const s = stateWith('Hello world');
+      const state = s.apply(s.tr.setSelection(TextSelection.create(s.doc, s.selection.from - 5)));
+      assert.ok(state.selection.empty);
+      const keys = charKeymap();
+      assert.equal(keys[EMOJI_KEY](state, undefined, {}), true);
+      assert.equal(keys[SYMBOL_KEY](state, undefined, {}), true);
+      assert.deepEqual(calls, ['emoji', 'symbol']);
+    } finally {
+      setCharActions(null);
+    }
+  });
+
+  it('do nothing (false) with no picker mounted, or no text place', async () => {
+    const { NodeSelection } = await import('prosemirror-state');
+    setCharActions(null);
+    assert.equal(charKeymap()[EMOJI_KEY](stateWith('a')), false);
+    const calls = [];
+    setCharActions({ openEmoji: () => calls.push('emoji'), openSymbols: () => {} });
+    try {
+      const s = stateWith('a');
+      const block = s.apply(s.tr.setSelection(NodeSelection.create(s.doc, s.doc.child(0).nodeSize)));
+      assert.equal(charKeymap()[EMOJI_KEY](block), false);
+      assert.deepEqual(calls, []);
+    } finally {
+      setCharActions(null);
+    }
+  });
+
+  it('read as the platform writes them', () => {
+    assert.equal(shortcutLabel(EMOJI_KEY, true), '\u2318\u2325E');
+    assert.equal(shortcutLabel(SYMBOL_KEY, false), 'Ctrl+Alt+S');
   });
 });

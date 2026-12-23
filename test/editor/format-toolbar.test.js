@@ -110,6 +110,12 @@ describe('format toolbar More entries', async () => {
     assert.deepEqual(tail.map((e) => e.id), ['emoji', 'symbol']);
     assert.deepEqual(tail.map((e) => e.text), ['Emoji…', 'Symbol…']);
   });
+  it('show their shortcuts', async () => {
+    const { shortcutLabel, EMOJI_KEY, SYMBOL_KEY } = await import('../../editor/assets/js/chars/char-actions.js');
+    const tail = toolbarMenuEntries(formatItems().more, []).slice(-2);
+    assert.deepEqual(tail.map((e) => e.shortcut), [shortcutLabel(EMOJI_KEY), shortcutLabel(SYMBOL_KEY)]);
+    assert.ok(tail.every((e) => e.title.includes(e.shortcut)));
+  });
   it('keeps the formatting entries before them', () => {
     const ids = toolbarMenuEntries(formatItems().more, [{ tag: 'x-tag', label: 'Tag' }]).map((e) => e.id);
     assert.deepEqual(ids, ['strikethrough', 'kbd', 'subscript', 'superscript', 'lift', 'wrap:x-tag', 'emoji', 'symbol']);

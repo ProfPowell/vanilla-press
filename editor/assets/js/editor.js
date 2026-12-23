@@ -20,6 +20,7 @@ import { buildInputRules } from './input-rules.js';
 import { charSuggestPlugin } from './chars/char-suggest.js';
 import { invisiblesPlugin } from './chars/invisibles.js';
 import { mountCharInsert } from './chars/char-insert.js';
+import { charKeymap } from './chars/char-actions.js';
 import { formatToolbarPlugin, setFormatToolbarComponents } from './format-toolbar.js';
 import { blockHandlesPlugin } from './block-handles.js';
 import { toBlockAst, toRegionsAst, fromBlockAst } from './ast.js';
@@ -345,6 +346,8 @@ export function initEditor() {
       keymap(titleKeymap()),
       // Mod-a with regions: the region, or the title and body (never the regions with them)
       keymap({ 'Mod-a': selectRegionOrBody }),
+      // Mod-Alt-e Emoji, Mod-Alt-s Symbol: the pickers at the caret, anywhere in text
+      keymap(charKeymap()),
       // Before titlePastePlugin: files dropped or pasted anywhere (the title
       // too) upload and land as their blocks
       ...mediaDropPlugin({
@@ -463,11 +466,11 @@ export function initEditor() {
     e.preventDefault();
     saveNow();
   });
-  // Emoji and Symbols: opened from the / menu and the format toolbar's More, at the caret
+  // Emoji and Symbols: opened from the / menu, the format toolbar's More and Mod-Alt-e / Mod-Alt-s, at the caret
   const charHost = document.createElement('div');
   charHost.className = 'char-insert-host';
   document.body.append(charHost);
-  mountCharInsert(charHost, { getView: () => editorView, buttons: false });
+  mountCharInsert(charHost, { getView: () => editorView });
 
   // Trigger initial AST inspector update
   if (window.__onEditorUpdate) {

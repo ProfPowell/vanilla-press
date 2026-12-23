@@ -26,7 +26,7 @@ import { trackTarget, untrackTarget, insertAtTarget } from '../insert-target.js'
 import { focusFigureAlt } from '../blocks/figure-view.js';
 import { addSaveNote } from '../meta-state.js';
 import { api } from '../api-client.js';
-import { charActions } from '../chars/char-actions.js';
+import { charActions, shortcutLabel, EMOJI_KEY, SYMBOL_KEY } from '../chars/char-actions.js';
 
 /**
  * Palette entries: each has an id, label, description, icon, category,
@@ -176,12 +176,12 @@ const PALETTE_ENTRIES = [
 
   // --- Insert: a character at the caret (chars/char-insert.js) ---
   {
-    id: 'emoji', label: 'Emoji\u2026', description: 'Search and insert an emoji',
+    id: 'emoji', label: 'Emoji\u2026', description: `Search and insert an emoji \u00b7 ${shortcutLabel(EMOJI_KEY)}`,
     icon: '\ud83d\ude00', category: 'insert', chars: true,
     run: () => charActions()?.openEmoji(),
   },
   {
-    id: 'symbol', label: 'Symbol\u2026', description: 'Typographic characters and invisible spaces',
+    id: 'symbol', label: 'Symbol\u2026', description: `Typographic characters and invisible spaces \u00b7 ${shortcutLabel(SYMBOL_KEY)}`,
     icon: '\u03a9', category: 'insert', chars: true,
     run: () => charActions()?.openSymbols(),
   },

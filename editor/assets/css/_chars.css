@@ -79,8 +79,8 @@
 .ProseMirror .char-invisible[data-char="#8203"]::after { content: "|"; }
 .ProseMirror .char-invisible[data-char="#8288"]::after { content: "⁀"; }
 
-/* THE PICKERS' HOST (chars/char-insert.js, buttons: false)
-   No visible triggers: the / menus and the format toolbar open the pickers.
+/* THE PICKERS' HOST (chars/char-insert.js)
+   No visible triggers: the / menus, the format toolbar and the shortcuts open the pickers.
    The emoji picker's own trigger is an invisible anchor moved to the caret
    (VB places its panel under it); the note is for screen readers only. */
 .char-insert-host .char-insert-anchor {

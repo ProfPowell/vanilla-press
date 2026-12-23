@@ -258,6 +258,13 @@ describe('layout palette: Emoji and Symbol', () => {
     assert.equal(symbol?.label, 'Symbol…');
   });
 
+  it('each shows its shortcut', async () => {
+    const { shortcutLabel, EMOJI_KEY, SYMBOL_KEY } = await import('../../editor/assets/js/chars/char-actions.js');
+    const items = paletteItems(hello());
+    assert.ok(items.find(e => e.id === 'emoji').description.includes(shortcutLabel(EMOJI_KEY)));
+    assert.ok(items.find(e => e.id === 'symbol').description.includes(shortcutLabel(SYMBOL_KEY)));
+  });
+
   it('not with a block selected (no text place)', () => {
     const got = ids(stateSelecting(baseTree([{ type: 'content', attrs: [] }]), 'include'));
     assert.ok(!got.includes('emoji') && !got.includes('symbol'));

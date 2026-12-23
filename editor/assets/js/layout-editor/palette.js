@@ -22,7 +22,7 @@
 import { Plugin, Selection, NodeSelection, TextSelection } from 'prosemirror-state';
 import { placePopover } from '../popover-place.js';
 import { dropSlotConditions } from './inspector-model.js';
-import { charActions, canInsertChar } from '../chars/char-actions.js';
+import { charActions, canInsertChar, shortcutLabel, EMOJI_KEY, SYMBOL_KEY } from '../chars/char-actions.js';
 
 /** VB layout elements offered as containers. */
 const LAYOUT_ELEMENTS = [
@@ -63,11 +63,11 @@ export const ENTRIES = [
   },
   // A character at the caret: the picker opens there (no node of its own)
   {
-    id: 'emoji', label: 'Emoji\u2026', description: 'Search and insert an emoji', icon: '\ud83d\ude00', category: 'inline',
+    id: 'emoji', label: 'Emoji\u2026', description: `Search and insert an emoji \u00b7 ${shortcutLabel(EMOJI_KEY)}`, icon: '\ud83d\ude00', category: 'inline',
     inline: true, run: () => charActions()?.openEmoji(),
   },
   {
-    id: 'symbol', label: 'Symbol\u2026', description: 'Typographic characters and invisible spaces', icon: '\u03a9', category: 'inline',
+    id: 'symbol', label: 'Symbol\u2026', description: `Typographic characters and invisible spaces \u00b7 ${shortcutLabel(SYMBOL_KEY)}`, icon: '\u03a9', category: 'inline',
     inline: true, run: () => charActions()?.openSymbols(),
   },
 

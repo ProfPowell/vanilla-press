@@ -161,6 +161,18 @@ describe('block menu: Emoji and Symbol', () => {
     }
   });
 
+  it('each entry shows its shortcut', async () => {
+    const { shortcutLabel, EMOJI_KEY, SYMBOL_KEY } = await import('../../editor/assets/js/chars/char-actions.js');
+    setCharActions({ openEmoji() {}, openSymbols() {} });
+    try {
+      const byId = (id) => palette._allEntries.find((e) => e.id === id);
+      assert.ok(byId('emoji').description.includes(shortcutLabel(EMOJI_KEY)));
+      assert.ok(byId('symbol').description.includes(shortcutLabel(SYMBOL_KEY)));
+    } finally {
+      setCharActions(null);
+    }
+  });
+
   it('is not offered when no picker is mounted', () => {
     setCharActions(null);
     assert.ok(!palette._allEntries.some((e) => e.id === 'emoji' || e.id === 'symbol'));

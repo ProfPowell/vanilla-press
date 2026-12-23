@@ -49,6 +49,7 @@ import { layoutTextRuleSpecs, toggleLayoutMark } from './text-rules.js';
 import { charSuggestPlugin } from '../chars/char-suggest.js';
 import { invisiblesPlugin } from '../chars/invisibles.js';
 import { mountCharInsert } from '../chars/char-insert.js';
+import { charKeymap } from '../chars/char-actions.js';
 import { relativeTime } from '../components/save-bar.js';
 import { createLayoutDrafts } from '../drafts/layout-drafts.js';
 import { describeLayoutDifferences } from '../drafts/draft-logic.js';
@@ -108,11 +109,11 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
   let edits = 0;
   let saving = false;
   const palette = new LayoutPalette();
-  // Emoji and Symbols: opened from the / palette (Emoji…, Symbol…), at the caret
+  // Emoji and Symbols: opened from the / palette (Emoji…, Symbol…) and Mod-Alt-e / Mod-Alt-s, at the caret
   const charHost = document.createElement('div');
   charHost.className = 'char-insert-host';
   document.body.append(charHost);
-  const chars = mountCharInsert(charHost, { getView: () => view, buttons: false });
+  const chars = mountCharInsert(charHost, { getView: () => view });
   /** The inspector's site context; document fields until the route answers. */
   let context = { documentFields: DOCUMENT_FIELDS };
   const inspector = els.inspector ? createInspector({
@@ -465,6 +466,7 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
           'Mod-b': toggleLayoutMark('strong'),
           'Mod-i': toggleLayoutMark('em'),
           'Mod-e': toggleLayoutMark('code'),
+          ...charKeymap(),
         }),
         keymap(baseKeymap),
       ],

@@ -14,6 +14,7 @@ import { goToNextCell } from 'prosemirror-tables';
 import { moveBlock, movableBlockAt } from './block-handles.js';
 import { navDown, navUp, navRight, navLeft, enterAfterMedia } from './block-nav.js';
 import { saveNowKeys } from './save-now.js';
+import { backspaceOutOfBox, deleteEmptyBox, liftOutOfBox, emptyCodeBlockToParagraph } from './box-commands.js';
 
 /**
  * Set heading at given level, or toggle back to paragraph if already at that level.
@@ -108,10 +109,12 @@ const keys = {
   'ArrowUp': navUp,
   'ArrowRight': navRight,
   'ArrowLeft': navLeft,
-  'Backspace': chainCommands(undoInputRule, baseKeymap.Backspace),
+  // Out of a Note, collapsible or empty code block (box-commands.js)
+  'Backspace': chainCommands(undoInputRule, backspaceOutOfBox, emptyCodeBlockToParagraph, baseKeymap.Backspace),
+  'Delete': chainCommands(deleteEmptyBox, baseKeymap.Delete),
 
   // Structure
-  'Mod-[': lift,
+  'Mod-[': chainCommands(liftOutOfBox, lift),
   'Alt-ArrowUp': joinUp,
   'Alt-ArrowDown': joinDown,
   'Alt-Shift-ArrowUp': moveBlockKey(-1),

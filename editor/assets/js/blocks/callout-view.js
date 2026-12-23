@@ -2,7 +2,8 @@
  * CalloutView — NodeView for callouts, shown as VB <status-message>.
  *
  * Features:
- * - Variant selector overlay (note, tip, warning, danger)
+ * - Variant selector overlay (note, tip, warning, danger, or Plain text,
+ *   which removes the box and keeps its content)
  * - Rich text editing inside (block+ content)
  * - Matches HTML renderer: <status-message data-variant="info|success|warning|error">
  *   <div data-content>block+</div></status-message> (VP variant names map to VB's)
@@ -11,6 +12,7 @@
  */
 
 import { CALLOUT_TO_VB } from '../schema.js';
+import { unwrapBoxAt } from '../box-commands.js';
 
 const VARIANTS = ['note', 'tip', 'warning', 'danger'];
 
@@ -32,6 +34,7 @@ export class CalloutView {
       <label>Variant:
       <select class="variant-select">
         ${VARIANTS.map(v => `<option value="${v}"${v === node.attrs.variant ? ' selected' : ''}>${v}</option>`).join('')}
+        <option value="plain">Plain text (no box)</option>
       </select></label>
     `;
     this.dom.appendChild(this.controls);
@@ -40,6 +43,12 @@ export class CalloutView {
     variantSelect.addEventListener('change', () => {
       const pos = this.getPos();
       if (pos == null) return;
+      // Plain text: the box goes, its blocks stay as they are
+      if (variantSelect.value === 'plain') {
+        this.view.dispatch(unwrapBoxAt(this.view.state, pos).scrollIntoView());
+        this.view.focus();
+        return;
+      }
       this.view.dispatch(
         this.view.state.tr.setNodeMarkup(pos, null, {
           ...this.node.attrs,

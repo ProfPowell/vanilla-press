@@ -201,3 +201,23 @@ describe('short post: the preview\'s pictures', () => {
     assert.deepEqual(srcs, ['/sites/my%20site/media/a.jpg', 'https://x.test/b.jpg']);
   });
 });
+
+describe('shouldPreviewShort', () => {
+  it('is true for notes only', async () => {
+    const { shouldPreviewShort } = await import('../../editor/assets/js/doc-stats.js');
+    assert.equal(shouldPreviewShort({ collection: 'notes' }), true);
+    assert.equal(shouldPreviewShort({ collection: 'posts' }), false);
+    assert.equal(shouldPreviewShort({ collection: 'pages' }), false);
+    assert.equal(shouldPreviewShort(undefined), false);
+  });
+  it('a page edit never asks for a preview (gated like editor.js does)', async () => {
+    const { shouldPreviewShort } = await import('../../editor/assets/js/doc-stats.js');
+    const { composer, calls } = setup({ posts: [] });
+    for (const meta of [{ collection: 'pages' }, { collection: 'posts' }]) if (shouldPreviewShort(meta)) composer.schedule();
+    await wait(30);
+    assert.equal(calls.length, 0);
+    if (shouldPreviewShort({ collection: 'notes' })) composer.schedule();
+    await wait(30);
+    assert.equal(calls.length, 1);
+  });
+});

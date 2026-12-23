@@ -25,6 +25,7 @@ import { blockHandlesPlugin } from './block-handles.js';
 import { toBlockAst, toRegionsAst, fromBlockAst } from './ast.js';
 import { regionPlan, storedRegionPlan, regionGuard, applyRegionPlan, REGIONS_META, selectRegionOrBody } from './regions.js';
 import { collectionOutput } from '../../../src/sync/paths.js';
+import { shouldPreviewShort } from './doc-stats.js';
 import { isShortPost, titleAttrs, insertAllowed, createComposer, setShareable } from './short-post.js';
 import { shortPostGuard } from './short-post-guard.js';
 import { titleOf, titleKeymap, titlePastePlugin, metaLineText } from './title.js';
@@ -377,7 +378,7 @@ export function initEditor() {
       if (window.__onEditorUpdate) {
         window.__onEditorUpdate(newState);
       }
-      if (transaction.docChanged) shortComposer?.schedule();
+      if (transaction.docChanged && shouldPreviewShort(getCurrentMeta())) shortComposer?.schedule();
 
       // A save's own clean-up (attributes the server removed) is already saved
       // (The trailing paragraph after a last image, block-nav.js, is appended

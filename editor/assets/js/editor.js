@@ -25,8 +25,8 @@ import { blockHandlesPlugin } from './block-handles.js';
 import { toBlockAst, toRegionsAst, fromBlockAst } from './ast.js';
 import { regionPlan, storedRegionPlan, regionGuard, applyRegionPlan, REGIONS_META, selectRegionOrBody } from './regions.js';
 import { collectionOutput } from '../../../src/sync/paths.js';
-import { shouldPreviewShort, docStats, textStats } from './doc-stats.js';
-import { isSaveKey } from './save-now.js';
+import { shouldPreviewShort, docStats, rangeStats } from './doc-stats.js';
+import { isSaveKey, createSaveNow } from './save-now.js';
 import { isShortPost, titleAttrs, insertAllowed, createComposer, setShareable } from './short-post.js';
 import { shortPostGuard } from './short-post-guard.js';
 import { titleOf, titleKeymap, titlePastePlugin, metaLineText } from './title.js';
@@ -202,7 +202,7 @@ function showCounts() {
   const { doc, selection } = editorView.state;
   const short = isShortPost(getCurrentMeta());
   const stats = docStats({ title: short ? '' : titleOf(doc), blocks: allBlocks(toBlockAst(doc), toRegionsAst(doc)) });
-  const picked = selection.empty ? null : textStats(doc.textBetween(selection.from, selection.to, '\n', ''));
+  const picked = selection.empty ? null : rangeStats(doc, selection.from, selection.to);
   bar.setCounts({
     ...stats,
     selection: picked?.characters ? picked : null,
@@ -1074,15 +1074,17 @@ function debouncedSave() {
 }
 
 /**
- * ⌘S / Ctrl+S: run the waiting auto-save now. With nothing waiting and the
- * post saved there is nothing to send (and the blank new page is not created).
+ * ⌘S / Ctrl+S: run the waiting auto-save now (save-now.js). With nothing
+ * waiting and the post saved there is nothing to send (and the blank new page
+ * is not created); a save in flight is waited for, never sent twice.
  */
-function saveNow() {
-  if (!saveTimer && saveStatus === 'saved') return;
-  clearTimeout(saveTimer);
-  saveTimer = null;
-  saveDocument();
-}
+const saveNow = createSaveNow({
+  pending: () => Boolean(saveTimer),
+  status: () => saveStatus,
+  inFlight: () => inFlight || creating,
+  cancelTimer: () => { clearTimeout(saveTimer); saveTimer = null; },
+  save: () => saveDocument(),
+});
 
 // --- Save status ---
 

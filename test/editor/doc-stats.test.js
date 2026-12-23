@@ -42,3 +42,29 @@ describe('textStats', () => {
     assert.deepEqual(textStats(''), { words: 0, characters: 0 });
   });
 });
+
+describe('rangeStats: a selection counts like the document', async () => {
+  const { schema } = await import('../../editor/assets/js/schema.js');
+  const { fromBlockAst } = await import('../../editor/assets/js/ast.js');
+  const { rangeStats, docStats: stats } = await import('../../editor/assets/js/doc-stats.js');
+  const blocks = [
+    { type: 'paragraph', children: [{ type: 'text', value: 'one two three' }] },
+    { type: 'code_block', lang: 'js', value: 'let a = b + c;' },
+    { type: 'paragraph', children: [{ type: 'text', value: 'four' }] },
+  ];
+  const doc = fromBlockAst(blocks, schema, { title: 'Title here' });
+
+  it('a selection over a paragraph and a code block never has more words than the document', () => {
+    const total = stats({ title: 'Title here', blocks });
+    const all = rangeStats(doc, 0, doc.content.size);
+    assert.equal(all.words, total.words); // 6: code words left out
+    assert.equal(all.characters, total.characters); // code characters counted
+    assert.ok(all.words <= total.words);
+  });
+
+  it('part of one paragraph', () => {
+    let start = 0;
+    doc.descendants((n, pos) => { if (!start && n.isText && n.text === 'one two three') start = pos; });
+    assert.deepEqual(rangeStats(doc, start, start + 7), { words: 2, characters: 7 });
+  });
+});

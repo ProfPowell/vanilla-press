@@ -80,4 +80,23 @@ describe('status bar', () => {
     assert.equal(item('github').hidden, true);
     assert.equal(item('live').hidden, true);
   });
+
+  it('separators only between shown items: never before the first one shown', () => {
+    fresh().setCounts({ words: 1, characters: 1, minutes: 1 });
+    const seps = () => ['save', 'github', 'counts'].filter((n) => item(n).hasAttribute('data-sep'));
+    assert.deepEqual(seps(), []); // the save item is empty: counts comes first
+    bar.setSave('saved');
+    assert.deepEqual(seps(), ['counts']);
+    bar.setGitHub('connected');
+    assert.deepEqual(seps(), ['github', 'counts']);
+    bar.setGitHub(null);
+    assert.deepEqual(seps(), ['counts']);
+    bar.setLive('draft');
+    assert.equal(item('live').hasAttribute('data-sep'), false);
+  });
+
+  it('the save item stays in the page even when empty (the live region is kept)', () => {
+    fresh();
+    assert.equal(item('save').hidden, false);
+  });
 });

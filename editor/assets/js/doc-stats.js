@@ -61,5 +61,28 @@ export function docStats({ title = '', blocks = [] } = {}) {
   return { words: text.words, characters: text.characters + codeChars, minutes: readingMinutes(text.words) };
 }
 
+/**
+ * Words and characters in the range `from`..`to` of a ProseMirror document,
+ * counted like `docStats`: code blocks add characters, never words (so a
+ * selection never has more words than the document).
+ * @param {import('prosemirror-model').Node} doc
+ * @param {number} from
+ * @param {number} to
+ * @returns {{ words: number, characters: number }}
+ */
+export function rangeStats(doc, from, to) {
+  const prose = [];
+  const code = [];
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isTextblock) return true;
+    const start = Math.max(from, pos + 1);
+    const end = Math.min(to, pos + 1 + node.content.size);
+    if (end > start) (node.type.name === 'code_block' ? code : prose).push(doc.textBetween(start, end, '\n', ''));
+    return false;
+  });
+  const text = textStats(prose.join('\n'));
+  return { words: text.words, characters: text.characters + textStats(code.join('\n')).characters };
+}
+
 /** Whether the Bluesky short-post preview runs for this document: only notes. */
 export { isShortPost as shouldPreviewShort } from './short-post.js';

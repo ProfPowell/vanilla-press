@@ -43,12 +43,10 @@ status-bar .status-item {
   text-overflow: ellipsis;
 }
 
-status-bar .status-item:empty {
-  display: none;
-}
-
-/* A dot between the left-hand items (the live item, after the spacer, has none) */
-status-bar .status-item:not(.status-live) ~ .status-item:not(.status-live)::before {
+/* A dot before each shown left-hand item but the first shown (data-sep, set by
+ * status-bar.js). The save item is never display: none, even empty: it is the
+ * live region. */
+status-bar [data-sep]::before {
   content: "·";
   margin-inline-end: var(--size-xs, 0.5rem);
   color: var(--color-text-muted);

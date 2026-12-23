@@ -2,7 +2,8 @@
  * <status-bar> — one quiet line at the bottom of the editor window: the save
  * state, GitHub (the app only), the document's counts and, far right, whether
  * the page is live (the app only). Red only for problems (`error` class).
- * Light DOM; all text set with textContent.
+ * Light DOM; all text set with textContent. The save item is never hidden
+ * (its live region stays in the page); the others hide when empty.
  *
  * - `setSave(state, message?)` — 'saving' | 'saved' | 'unsaved' | 'error' | 'conflict'
  * - `setGitHub(state, message?)` — 'connected' | 'not-connected' | 'not-pushed' | 'error' | null (hidden)
@@ -47,6 +48,17 @@ export class StatusBar extends HTMLElement {
     el.textContent = text;
     el.hidden = !text;
     el.classList.toggle('error', error);
+    this.#separate();
+  }
+
+  /** A dot (`data-sep`) before each shown left-hand item but the first one shown. */
+  #separate() {
+    let first = true;
+    for (const el of [this.#save, this.#github, this.#counts]) {
+      const shown = !el.hidden && el.textContent !== '';
+      el.toggleAttribute('data-sep', shown && !first);
+      if (shown) first = false;
+    }
   }
 
   /** @param {'saving'|'saved'|'unsaved'|'error'|'conflict'} state @param {string} [message] */

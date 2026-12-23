@@ -213,6 +213,53 @@ describe('createLayoutPreview', () => {
     assert.equal(readFileSync(edit, 'utf8'), readFileSync(join(site.path, 'src', 'index.html'), 'utf8'));
   });
 
+  describe('example folders', () => {
+    const fastSpawn = () => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      setImmediate(() => child.emit('close', 0));
+      return child;
+    };
+    const mk = (name, withLegacy) => {
+      const dir = join(root, name);
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      mkdirSync(join(dir, 'config'), { recursive: true });
+      writeFileSync(join(dir, 'package.json'), '{}');
+      mkdirSync(join(dir, 'node_modules'));
+      symlinkSync(COOK, join(dir, 'node_modules', 'cook-ssg'));
+      writeFileSync(join(dir, 'config', 'vp.json'), JSON.stringify({ examples: [{ dir: 'legacy', at: '/' }] }));
+      if (withLegacy) {
+        mkdirSync(join(dir, 'legacy', 'a'), { recursive: true });
+        writeFileSync(join(dir, 'legacy', 'a', 'b.js'), 'x');
+        mkdirSync(join(dir, 'legacy', 'node_modules'), { recursive: true });
+        writeFileSync(join(dir, 'legacy', 'node_modules', 'n.js'), 'x');
+      }
+      return dir;
+    };
+
+    it('mirrors a configured example folder into the copy', async () => {
+      const cfg = join(root, 'config-ex');
+      const p = createLayoutPreview({ site: { id: 's', path: mk('ex-site', true) }, configDir: cfg, spawn: fastSpawn });
+      try {
+        assert.equal((await p.render({ layout: 'page' })).ok, true);
+        const copy = join(cfg, 'layout-preview', 's');
+        assert.equal(readFileSync(join(copy, 'legacy', 'a', 'b.js'), 'utf8'), 'x');
+        assert.equal(existsSync(join(copy, 'legacy', 'node_modules')), false);
+      } finally { await p.close(); }
+    });
+
+    it('still prepares when the folder is missing', async () => {
+      const cfg = join(root, 'config-ex2');
+      const p = createLayoutPreview({ site: { id: 's', path: mk('ex-site2', false) }, configDir: cfg, spawn: fastSpawn });
+      try {
+        assert.equal((await p.render({ layout: 'page' })).ok, true);
+        assert.equal(existsSync(join(cfg, 'layout-preview', 's', 'legacy')), false);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('the copy manifest (I4)', () => {
     /** A build that succeeds at once: these tests are about the copy. */
     const fastSpawn = () => {

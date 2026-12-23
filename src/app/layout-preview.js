@@ -5,7 +5,7 @@
  * own Cook, and a small static server for the copy's `dist/`.
  *
  * Each render mirrors the site's `src/`, `config/`, `plugins/` and
- * `package.json` into the copy (a file is skipped when its source's size and
+ * `package.json` (and the site's example folders) into the copy (a file is skipped when its source's size and
  * mtime equal those recorded in the copy's manifest when it was last copied;
  * files gone from the site are deleted), links `node_modules` to the site's,
  * writes the unsaved layout and include sources over the copy, writes the
@@ -24,6 +24,7 @@ import { join, extname, sep, dirname, relative } from 'node:path';
 import { collectLog, durationText } from './site-process.js';
 import { MIME_TYPES } from '../server/static.js';
 import { pageHtml } from '../sync/to-site.js';
+import { exampleRoots } from './examples.js';
 
 export const PREVIEW_PAGE = 'vp-layout-preview';
 
@@ -159,7 +160,13 @@ function mirrorDir(from, to, state) {
 function mirrorSite(siteDir, copyDir, forced) {
   mkdirSync(copyDir, { recursive: true });
   const state = mirrorState(copyDir, forced);
-  for (const dir of MIRROR_DIRS) {
+  // The site's example folders ride along (relative path kept), unless
+  // src/, config/ or plugins/ already covers them.
+  const covered = (d) => MIRROR_DIRS.some((m) => d === m || d.startsWith(`${m}/`));
+  const extra = exampleRoots(siteDir)
+    .map((r) => r.dir.split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, ''))
+    .filter((d) => d && !covered(d));
+  for (const dir of [...MIRROR_DIRS, ...new Set(extra)]) {
     const src = join(siteDir, dir);
     const st = sourceStat(src);
     if (st?.isDirectory()) mirrorDir(src, join(copyDir, dir), state);

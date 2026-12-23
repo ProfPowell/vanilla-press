@@ -345,6 +345,14 @@ describe('createLayoutPreview', () => {
     assert.equal((await rawGet(r.url, '/')).status, 200);
   });
 
+  it("serves the preview tab's own module scripts and fonts (Origin is the preview's own address)", async () => {
+    const r = await preview.render({ layout: 'page' });
+    const { port } = new URL(r.url);
+    assert.equal((await rawGet(r.url, '/', { Origin: `http://127.0.0.1:${port}` })).status, 200);
+    assert.equal((await rawGet(r.url, '/', { Origin: `http://localhost:${port}` })).status, 200);
+    assert.equal((await rawGet(r.url, '/', { Origin: `http://127.0.0.1:${Number(port) + 1}` })).status, 403);
+  });
+
   it('refuses a Host header other than 127.0.0.1 or localhost on its port', async () => {
     const r = await preview.render({ layout: 'page' });
     const { port } = new URL(r.url);

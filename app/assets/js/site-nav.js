@@ -12,13 +12,25 @@ export const SECTIONS = ['posts', 'pages', 'media', 'programs', 'components', 't
 export const LATER = ['Analytics'];
 
 /**
- * The section named by `?section=`, or `posts` when missing or unknown.
+ * The section named by `?section=`; else the one that lists `?collection=`
+ * (pages have their own, every other collection is under Posts); else `posts`.
  * @param {string} search - e.g. `location.search`
  * @returns {string}
  */
 export function sectionFromSearch(search) {
-  const section = new URLSearchParams(search || '').get('section');
-  return SECTIONS.includes(section) ? section : 'posts';
+  const params = new URLSearchParams(search || '');
+  const section = params.get('section');
+  if (SECTIONS.includes(section)) return section;
+  return params.get('collection') === 'pages' ? 'pages' : 'posts';
+}
+
+/**
+ * The collection named by `?collection=`, or null.
+ * @param {string} search
+ * @returns {string|null}
+ */
+export function collectionFromSearch(search) {
+  return new URLSearchParams(search || '').get('collection') || null;
 }
 
 /**

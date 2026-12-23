@@ -2,9 +2,9 @@
  * The editor's top bar and layout: the app's editor
  * (`/editor/?site=<id>#doc-<docId>`, "site mode") and `vp serve`.
  *
- * - The top bar shows `← Posts` and the site name (site mode only), Preview, the Post settings toggle, the "⋯" menu (Export JSON,
- *   block tree, View live page, Delete, and in site mode Unpublish) and the
- *   primary button (Publish for a draft, Update for a published post).
+ * - The top bar shows a back link naming the list (`← Pages`, `← Notes`; site mode only) and the site name, Preview draft, the "⋯" menu
+ *   (Export JSON, block tree, View live page, Delete, and in site mode Unpublish), the
+ *   primary button (Publish; Live ✓ when live and unchanged; Update live page) and the Settings panel toggle.
  *   Unpublish and Delete ask first, in a `<confirm-panel>`.
  * - The Post settings panel can be hidden, which is remembered in
  *   localStorage. While it is hidden, a component under the cursor marks the
@@ -35,7 +35,7 @@
 
 import {
   SITE, backupOutcome, publishFailure, keepPollingBackup, createLiveTracker,
-  primaryAction, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  primaryAction, backLink, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
   withTakeOver, TAKE_OVER_DECLINED,
 } from './site-context.js';
 import { api } from './api-client.js';
@@ -102,6 +102,7 @@ export function initSiteMode() {
   els = {
     header,
     back: header.querySelector('[data-back-to-posts]'),
+    backText: header.querySelector('[data-back-text]'),
     rule: header.querySelector('[data-site-name-rule]'),
     siteName: header.querySelector('[data-site-name]'),
     actionState: header.querySelector('[data-action-state]'),
@@ -119,7 +120,7 @@ export function initSiteMode() {
   header.hidden = false;
   if (SITE) {
     shell.classList.add('site-mode');
-    els.back.href = `/app/site.html?site=${encodeURIComponent(SITE)}`;
+    showBackLink(getCurrentMeta());
     siteInfoLoaded = loadSiteInfo();
     loadThemeData();
     loadGitHubState();
@@ -157,6 +158,7 @@ async function loadSiteInfo() {
     const { value } = await api.getConfig('collections');
     collections = value ? JSON.parse(value) : {};
   } catch { /* defaults */ }
+  showBackLink(getCurrentMeta());
   refreshMenu(getCurrentMeta());
 }
 
@@ -229,7 +231,7 @@ function readSettingsHidden() {
 function updateAttention() {
   const attention = shell.classList.contains('settings-hidden') && shell.classList.contains('component-open');
   els.settings.toggleAttribute('data-attention', attention);
-  els.settings.setAttribute('aria-label', attention ? 'Post settings (component settings available)' : 'Post settings');
+  els.settings.setAttribute('aria-label', attention ? 'Settings panel (component settings available)' : 'Settings panel');
 }
 
 // --- Header text ---
@@ -406,7 +408,8 @@ export function onMetaUpdate(meta) {
     show(els.actionState, '');
     if (SITE) loadHeld(getCurrentDocId());
   }
-  els.primary.textContent = primaryLabel(meta);
+  refreshPrimary(meta);
+  showBackLink(meta);
   if (SITE && blueskyKnown === null) loadBlueskyReady();
   refreshMenu(meta);
   showPaneTheme(meta);
@@ -415,14 +418,35 @@ export function onMetaUpdate(meta) {
 /** Whether Bluesky is ready on the Services screen: null until asked, then true or false. */
 let blueskyKnown = null;
 
+/** The back link names the open document's list (site mode only). */
+function showBackLink(meta) {
+  if (!SITE || !els) return;
+  const { text, href } = backLink(meta, collections, SITE);
+  els.back.href = href;
+  els.backText.textContent = text;
+}
+
+/** The document's `live` answer ('draft'|'live'|'live-changed'), as the editor last showed it. */
+let liveState;
+
 /** The primary button's text: Publish and post to Bluesky for a public short post when Bluesky is ready. */
 function primaryLabel(meta) {
-  const { text } = primaryAction(meta);
+  const { text } = primaryAction(meta, liveState);
   return text === 'Publish' ? publishLabel(meta, blueskyKnown === true, getShareable()) : text;
 }
 
+/** The primary button's text and disabled state, from the meta and `live` (disabled too while an action runs). */
+function refreshPrimary(meta = getCurrentMeta()) {
+  if (!els) return;
+  els.primary.textContent = primaryLabel(meta);
+  els.primary.disabled = busy || primaryAction(meta, liveState).disabled;
+}
+
+// The editor's `live` changed (a save, a load, an edit): the same value feeds the status bar
+document.addEventListener('vp-live', (e) => { liveState = e.detail.live; refreshPrimary(); });
+
 // The preview answered who can see the post: relabel
-document.addEventListener('vp-shareable', () => { if (els) els.primary.textContent = primaryLabel(getCurrentMeta()); });
+document.addEventListener('vp-shareable', () => refreshPrimary());
 
 /** The one Services request for "is Bluesky ready?" (null until asked). */
 let blueskyLoad = null;
@@ -432,7 +456,7 @@ function loadBlueskyReady() {
   blueskyKnown = false;
   blueskyLoad = (async () => {
     try { blueskyKnown = blueskyReady(await api.getServices()); } catch { /* not ready: plain Publish */ }
-    if (els) els.primary.textContent = primaryLabel(getCurrentMeta());
+    refreshPrimary();
   })();
   return blueskyLoad;
 }
@@ -587,7 +611,7 @@ async function runAction(action, { deleteBluesky } = {}) {
     watchLive(docId, result.url, action, note);
   } finally {
     busy = false;
-    els.primary.disabled = false;
+    refreshPrimary();
   }
 }
 
@@ -693,7 +717,8 @@ let checking = false;
 /** The header's primary button: Publish or Update in the app; in vp serve the meta panel's publish toggle (or a plain save for a published post). */
 async function onPrimary() {
   if (busy || checking) return;
-  const { action } = primaryAction(getCurrentMeta());
+  const { action } = primaryAction(getCurrentMeta(), liveState);
+  if (!action) return; // Live ✓: nothing to do
   checking = true;
   let go;
   try { go = await altCheckPasses(action); } finally { checking = false; }

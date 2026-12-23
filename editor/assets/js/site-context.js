@@ -69,14 +69,33 @@ export function backupOutcome(status, savedAt) {
 }
 
 /**
- * The header's one primary button: Publish for a draft, Update for a published post.
+ * The header's one primary button, from the server's `live` answer: Publish
+ * for a draft, Live ✓ (disabled) when the page is live and unchanged, Update
+ * live page when it has changes (or when `live` is not known yet).
  * @param {{ status?: string }} meta
- * @returns {{ text: 'Publish'|'Update', action: 'publish'|'update' }}
+ * @param {'draft'|'live'|'live-changed'} [live]
+ * @returns {{ text: 'Publish'|'Live ✓'|'Update live page', action: 'publish'|'update'|null, disabled: boolean }}
  */
-export function primaryAction(meta) {
-  return meta?.status === 'published'
-    ? { text: 'Update', action: 'update' }
-    : { text: 'Publish', action: 'publish' };
+export function primaryAction(meta, live) {
+  if (meta?.status !== 'published') return { text: 'Publish', action: 'publish', disabled: false };
+  if (live === 'live') return { text: 'Live ✓', action: null, disabled: true };
+  return { text: 'Update live page', action: 'update', disabled: false };
+}
+
+const BACK_LABELS = { pages: 'Pages', posts: 'Posts', notes: 'Notes' };
+
+/**
+ * The top bar's back link: it names the list the open document belongs to
+ * and returns to it (`?collection=` opens that list).
+ * @param {{ collection?: string }} meta
+ * @param {Record<string, { label?: string }>} [collectionsConfig]
+ * @param {string} siteId
+ * @returns {{ text: string, href: string }}
+ */
+export function backLink(meta, collectionsConfig, siteId) {
+  const name = meta?.collection || 'posts';
+  const text = collectionsConfig?.[name]?.label || BACK_LABELS[name] || name.charAt(0).toUpperCase() + name.slice(1);
+  return { text, href: `/app/site.html?site=${encodeURIComponent(siteId)}&collection=${encodeURIComponent(name)}` };
 }
 
 /**

@@ -2,7 +2,7 @@ import { newShortPostSlug } from '../../../src/sync/paths.js';
 import { api, h, listComponents, setComponent } from './app-api.js';
 import { filterPosts, filterCounts, rowModel, emptyText, noteRowModel, listNotes } from './posts-view.js';
 import { packageRows, toggleOutcome } from './components-view.js';
-import { SECTIONS, LATER, sectionFromSearch, sectionHref } from './site-nav.js';
+import { SECTIONS, LATER, sectionFromSearch, sectionHref, collectionFromSearch } from './site-nav.js';
 import { syncText, backupText } from './sites-view.js';
 import { initNotSentYet } from './not-sent-yet.js';
 import { loadComponent, createComponentElement, setComponentValue } from '/editor/assets/js/component-loader.js';
@@ -402,7 +402,9 @@ if (!siteId) {
   showError('No site given. Go back to Sites and pick one.');
 } else if (await loadSite()) {
   showSection(sectionFromSearch(location.search));
-  loadPosts();
+  await loadPosts();
+  // ?collection=notes: Notes is the second list on the Posts section; scroll to it
+  if (collectionFromSearch(location.search) === 'notes' && !$('notes-title').hidden) $('notes-title').scrollIntoView();
   initNotSentYet({ siteId, root: $('not-sent') }).refresh();
   loadBackupStatus();
 }

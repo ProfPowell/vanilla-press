@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SECTIONS, LATER, sectionFromSearch, sectionHref } from '../../app/assets/js/site-nav.js';
+import { SECTIONS, LATER, sectionFromSearch, sectionHref, collectionFromSearch } from '../../app/assets/js/site-nav.js';
 
 test('sections and later items', () => {
   assert.deepEqual(SECTIONS, ['posts', 'pages', 'media', 'programs', 'components', 'theme', 'layouts', 'social', 'collections']);
@@ -21,4 +21,14 @@ test('sectionFromSearch: a known section, else posts', () => {
 test('sectionHref: encodes the site, omits section for posts', () => {
   assert.equal(sectionHref('my blog', 'theme'), 'site.html?site=my%20blog&section=theme');
   assert.equal(sectionHref('a', 'posts'), 'site.html?site=a');
+});
+
+test('sectionFromSearch: ?collection= opens that collection\'s list; ?section= wins', () => {
+  assert.equal(sectionFromSearch('?site=a&collection=pages'), 'pages');
+  assert.equal(sectionFromSearch('?site=a&collection=notes'), 'posts');
+  assert.equal(sectionFromSearch('?site=a&collection=posts'), 'posts');
+  assert.equal(sectionFromSearch('?site=a&collection=recipes'), 'posts');
+  assert.equal(sectionFromSearch('?site=a&section=media&collection=pages'), 'media');
+  assert.equal(collectionFromSearch('?site=a&collection=notes'), 'notes');
+  assert.equal(collectionFromSearch('?site=a'), null);
 });

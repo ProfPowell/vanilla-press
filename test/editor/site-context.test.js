@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   siteFromSearch, apiBase, displayMediaUrl, storedMediaUrl, backupOutcome, publishFailure,
-  keepPollingBackup, createLiveTracker, primaryAction, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  keepPollingBackup, createLiveTracker, primaryAction, backLink, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
   saveErrorMessage, takeOverAsk, withTakeOver, TAKE_OVER_DECLINED,
 } from '../../editor/assets/js/site-context.js';
 
@@ -94,10 +94,23 @@ describe('editor site context', () => {
     });
   });
 
-  it('primaryAction: Publish for a draft, Update for a published post', () => {
-    assert.deepEqual(primaryAction({ status: 'published' }), { text: 'Update', action: 'update' });
-    assert.deepEqual(primaryAction({ status: 'draft' }), { text: 'Publish', action: 'publish' });
-    assert.deepEqual(primaryAction({ status: 'archived' }), { text: 'Publish', action: 'publish' });
+  it('primaryAction: Publish, Live (disabled), Update live page', () => {
+    assert.deepEqual(primaryAction({ status: 'draft' }, 'draft'), { text: 'Publish', action: 'publish', disabled: false });
+    assert.deepEqual(primaryAction({ status: 'archived' }), { text: 'Publish', action: 'publish', disabled: false });
+    assert.deepEqual(primaryAction({ status: 'published' }, 'live'), { text: 'Live ✓', action: null, disabled: true });
+    assert.deepEqual(primaryAction({ status: 'published' }, 'live-changed'), { text: 'Update live page', action: 'update', disabled: false });
+    assert.deepEqual(primaryAction({ status: 'published' }), { text: 'Update live page', action: 'update', disabled: false });
+  });
+
+  it('backLink: names its list and carries the collection', () => {
+    assert.deepEqual(backLink({ collection: 'pages' }, {}, 'my site'), { text: 'Pages', href: '/app/site.html?site=my%20site&collection=pages' });
+    assert.equal(backLink({ collection: 'notes' }, {}, 's').text, 'Notes');
+    assert.equal(backLink({ collection: 'posts' }, {}, 's').text, 'Posts');
+    assert.equal(backLink({}, {}, 's').text, 'Posts');
+    assert.equal(backLink({ collection: 'notes' }, { notes: { label: 'Microblog' } }, 's').text, 'Microblog');
+    const recipes = backLink({ collection: 'recipes' }, { pages: {} }, 's');
+    assert.equal(recipes.text, 'Recipes');
+    assert.ok(recipes.href.endsWith('&collection=recipes'));
   });
 
   const ids = (items) => items.map((i) => i.id);

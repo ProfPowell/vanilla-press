@@ -153,6 +153,7 @@ export function refreshMetaLine() {
 export function metaEdited() {
   if (isShortPost(getCurrentMeta())) shortComposer?.schedule(); // the access may have changed
   setSaveStatus('unsaved');
+  markLiveChanged();
   postDrafts?.edited();
   debouncedSave();
 }
@@ -217,6 +218,13 @@ function showCounts() {
 function showLive(live) {
   if (live) currentLive = live;
   statusBar()?.setLive?.(SITE ? currentLive : null, getCurrentMeta().access);
+  // The header's primary button reads the same value
+  document.dispatchEvent(new CustomEvent('vp-live', { detail: { live: SITE ? currentLive : undefined } }));
+}
+
+/** An edit to a live page: its changes are not on the live page until Update (the save's answer is the authority). */
+function markLiveChanged() {
+  if (currentLive === 'live') showLive('live-changed');
 }
 
 /**
@@ -433,6 +441,7 @@ export function initEditor() {
       // its own (the blank new post must not be created by it).
       if (contentChanged(transaction, oldDoc, newState.doc) && !transaction.getMeta(SERVER_NORMALIZED) && !transaction.getMeta(REGIONS_META)) {
         setSaveStatus('unsaved');
+        markLiveChanged();
         postDrafts?.edited();
         debouncedSave();
       }

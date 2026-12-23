@@ -54,8 +54,25 @@ describe('ComponentView: example-file attributes', () => {
       assert.ok(view.el.hasAttribute('extra'));
       view.destroy();
     }
+    const ext = await render('browser-window', { src: 'https://example.com/x', title: 'T' });
+    assert.equal(ext.el.getAttribute('src'), 'https://example.com/x');
+    ext.destroy();
     const pdf = await render('pdf-viewer', { src: '/media/a.pdf' });
     assert.equal(pdf.el.getAttribute('src'), '/media/a.pdf');
     pdf.destroy();
+  });
+});
+
+describe('ComponentView: external browser-window src', () => {
+  it('keeps an http(s) src on the live element, strips an example address', async () => {
+    const { syncAttributes } = await import('../../editor/assets/js/component-loader.js');
+    const el = document.createElement('browser-window');
+    syncAttributes(el, {}, { src: 'http://example.com/' });
+    assert.equal(el.getAttribute('src'), 'http://example.com/');
+    syncAttributes(el, { src: 'http://example.com/' }, { src: 'https://example.com/' });
+    assert.equal(el.getAttribute('src'), 'https://example.com/');
+    const own = document.createElement('browser-window');
+    syncAttributes(own, {}, { src: '/e/a.html' });
+    assert.equal(own.hasAttribute('src'), false);
   });
 });

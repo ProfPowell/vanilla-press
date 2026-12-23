@@ -69,6 +69,34 @@ describe('exampleModel', () => {
   it('a block with no file attribute: nothing', async () => {
     assert.equal(await exampleModel('code-block', {}, 's1'), null);
   });
+  it('a browser window on an external URL reads nothing and has no error', async () => {
+    let called = false;
+    globalThis.fetch = async () => { called = true; return Response.json({}); };
+    const d = await exampleModel('browser-window', { src: 'https://example.com/' }, 's1');
+    assert.equal(called, false);
+    assert.equal(d.error, undefined);
+    assert.equal(d.open, true);
+  });
+  it('a browser window on a folder reads the list to find its index.html', async () => {
+    globalThis.fetch = async (url) => (String(url).endsWith('/examples')
+      ? Response.json({ files: [{ address: '/n/03/index.html' }] })
+      : Response.json({ error: 'nope' }, { status: 404 }));
+    for (const src of ['/n/03/', '/n/03']) {
+      const d = await exampleModel('browser-window', { src }, 's1');
+      assert.equal(d.error, undefined, src);
+      assert.equal(d.open, true);
+    }
+    assert.equal((await exampleModel('browser-window', { src: '/n/04/' }, 's1')).error, 'File not found: /n/04/');
+  });
+  it('a browser window on a folder or external URL renders the address and an Open link, no error', () => {
+    const folder = renderExample(exampleDisplay({ tag: 'browser-window', attrs: { src: '/n/' }, files: { '/n/': null }, addresses: ['/n/index.html'] }), { openHref: 'http://p/n/' });
+    assert.equal(folder.querySelector('.pm-example-error'), null);
+    assert.equal(folder.querySelector('.pm-example-open').getAttribute('href'), 'http://p/n/');
+    const ext = renderExample(exampleDisplay({ tag: 'browser-window', attrs: { src: 'https://e.test/' }, files: {} }), { openHref: 'https://e.test/' });
+    assert.equal(ext.querySelector('.pm-example-error'), null);
+    assert.equal(ext.querySelector('.pm-example-open').getAttribute('href'), 'https://e.test/');
+    assert.equal(ext.querySelector('.pm-example-address').textContent, 'https://e.test/');
+  });
   it('a browser window on .js reads the list to find a package.json above it', async () => {
     globalThis.fetch = async (url) => (String(url).endsWith('/examples')
       ? Response.json({ files: [{ address: '/e/package.json' }, { address: '/e/n/a.js' }] })

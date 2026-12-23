@@ -57,7 +57,7 @@ export function renderExample(model, { openHref = null } = {}) {
       a.rel = 'noopener';
       box.append(a);
     }
-    box.append(codeBox(model.text));
+    if (model.text != null) box.append(codeBox(model.text));
   } else if (model.text != null) {
     box.append(codeBox(model.text));
   }

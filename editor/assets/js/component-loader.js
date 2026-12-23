@@ -17,7 +17,7 @@
 
 import { isSafeComponentTag, isSafeAttrName } from '../../../src/schema/component-names.js';
 import { SITE } from './site-context.js';
-import { FILE_ATTRS } from './examples-client.js';
+import { FILE_ATTRS, isExternalUrl } from './examples-client.js';
 
 /** Percent-encode a path segment, keeping a package scope's `@` readable. */
 const segment = (s) => encodeURIComponent(s).replace(/^%40/, '@');
@@ -147,7 +147,11 @@ export function syncAttributes(el, prev, next) {
   const wanted = new Map(attributeEntries(next));
   // An example file's address is the document's, not the element's: the live element
   // never gets it, so no package fetches or frames it from the editor's origin
-  for (const name of FILE_ATTRS[el.localName] || []) wanted.delete(name);
+  // (an external http(s) URL is not an example address: the element keeps it)
+  for (const name of FILE_ATTRS[el.localName] || []) {
+    if (el.localName === 'browser-window' && isExternalUrl(wanted.get(name))) continue;
+    wanted.delete(name);
+  }
   for (const [name] of attributeEntries(prev)) {
     if (!wanted.has(name)) el.removeAttribute(name);
   }

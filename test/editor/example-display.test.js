@@ -83,6 +83,29 @@ describe('exampleDisplay: browser window', () => {
     assert.equal(d.open, true);
     assert.equal(d.kind, 'browser');
   });
+  it('a folder with an index.html in the list is fine: address, Open link, no error', () => {
+    for (const src of ['/e/n/', '/e/n']) {
+      for (const f of [null, { error: 'That is not a file' }]) {
+        const d = win(src, { [src]: f }, ['/e/n/index.html', '/e/n/a.js']);
+        assert.equal(d.error, undefined, src);
+        assert.equal(d.address, src);
+        assert.equal(d.open, true);
+        assert.equal(d.note, undefined);
+      }
+    }
+  });
+  it('a folder without an index.html in the list is still File not found', () => {
+    assert.equal(win('/e/n/', { '/e/n/': null }, ['/e/n/a.js']).error, 'File not found: /e/n/');
+  });
+  it('an external URL: shown with an Open link, never an error, no file read', () => {
+    for (const src of ['https://example.com/x', 'http://example.com']) {
+      const d = win(src, {});
+      assert.equal(d.error, undefined);
+      assert.equal(d.open, true);
+      assert.equal(d.external, true);
+      assert.equal(d.address, src);
+    }
+  });
   it('a missing file is an error', () => {
     assert.equal(win('/e/a.html', { '/e/a.html': null }).error, 'File not found: /e/a.html');
   });

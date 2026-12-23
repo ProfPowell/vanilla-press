@@ -104,6 +104,11 @@ export function exampleDisplay({ tag, attrs = {}, files = {}, addresses }) {
     const address = attrs.src;
     if (!address) return null;
     const out = { kind: 'browser', address };
+    // An external URL is not an example file: shown as is, with an Open link
+    if (/^https?:\/\//i.test(address.trim())) return { ...out, external: true, open: true };
+    // An example folder: the list holds its index.html
+    if (Array.isArray(addresses) && addresses.includes(`${address.replace(/\/+$/, '')}/index.html`)
+      && (get(address) == null || get(address).error)) return { ...out, open: true };
     const err = fileError(address, get(address));
     if (err) return { ...out, error: err };
     out.text = get(address).text;

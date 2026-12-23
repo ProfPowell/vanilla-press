@@ -184,3 +184,11 @@ describe('component catalog', () => {
     assert.equal(new Set(tags).size, tags.length);
   });
 });
+
+describe('browser-window defaults', () => {
+  it('insert a title but no placeholder url', () => {
+    const el = CATALOG.flatMap((e) => e.elements).find((x) => x.tag === 'browser-window');
+    assert.equal(el.defaults.title, 'Demo');
+    assert.equal('url' in el.defaults, false);
+  });
+});

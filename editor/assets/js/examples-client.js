@@ -7,7 +7,7 @@
  */
 
 import { SITE, apiBase } from './site-context.js';
-import { FILE_ATTRS } from '../../../src/schema/example-attrs.js';
+import { FILE_ATTRS, isExternalUrl } from '../../../src/schema/example-attrs.js';
 import { exampleDisplay } from './blocks/example-display.js';
 
 /** @param {string|null} [site] */
@@ -52,7 +52,7 @@ export async function readExample(address, site = SITE) {
   }
 }
 
-export { FILE_ATTRS };
+export { FILE_ATTRS, isExternalUrl };
 
 /**
  * The display model for a block: reads the files it names (and, for a browser window's
@@ -67,12 +67,15 @@ export async function exampleModel(tag, attrs = {}, site = SITE) {
   if (!site || !names) return null;
   const addrs = [...new Set(names.map((n) => attrs[n]).filter((a) => typeof a === 'string' && a))];
   if (!addrs.length) return null;
+  // A browser window on an external URL names no example file: nothing to read
+  if (tag === 'browser-window' && isExternalUrl(addrs[0])) return exampleDisplay({ tag, attrs, files: {} });
   const files = {};
   await Promise.all(addrs.map(async (a) => {
     try { files[a] = await readExample(a, site); } catch (err) { files[a] = { error: err.message }; }
   }));
   let addresses;
-  if (tag === 'browser-window' && /\.js$/i.test(addrs[0]) && files[addrs[0]]) {
+  const missing = !files[addrs[0]] || files[addrs[0]].error;
+  if (tag === 'browser-window' && ((/\.js$/i.test(addrs[0]) && files[addrs[0]]) || missing)) {
     try { addresses = (await listExamples(site)).files.map((f) => f.address); } catch { addresses = undefined; }
   }
   return exampleDisplay({ tag, attrs, files, addresses });

@@ -62,7 +62,7 @@ export const CATALOG = [
         tag: 'browser-window', label: 'Browser window', icon: 'browser', group: 'Frames',
         description: 'A browser chrome around a screenshot or content.',
         kind: 'blocks',
-        defaults: { url: 'https://example.com', title: 'Demo' },
+        defaults: { title: 'Demo' },
         fileAttrs: ['src'],
         attributes: [
           { name: 'src', type: 'string', description: "An example page's address (its URL defaults to it)." },

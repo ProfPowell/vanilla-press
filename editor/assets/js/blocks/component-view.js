@@ -181,7 +181,8 @@ class BaseComponentView {
       if (mine !== this.exampleCheck || !views.has(this)) return;
       let openHref = null;
       if (model?.open) {
-        try { openHref = `${(await api.getWorkspace()).previewUrl.replace(/\/+$/, '')}${model.address}`; } catch { /* no preview link */ }
+        if (model.external) openHref = model.address;
+        else try { openHref = `${(await api.getWorkspace()).previewUrl.replace(/\/+$/, '')}${model.address}`; } catch { /* no preview link */ }
         if (mine !== this.exampleCheck || !views.has(this)) return;
       }
       const box = renderExample(model, { openHref });

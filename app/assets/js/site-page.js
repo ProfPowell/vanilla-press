@@ -306,7 +306,27 @@ const railLinks = [...document.querySelectorAll('#rail-sections a[data-section]'
 for (const a of railLinks) a.href = siteId ? sectionHref(siteId, a.dataset.section) : '#';
 $('rail-later').replaceChildren(...LATER.map((name) => h('li', {}, name)));
 
+// The last list used on this site; localStorage can throw (private mode, disabled), so a miss is just no value.
+const lastSectionKey = () => `vp:last-section:${siteId}`;
+function readLastSection() {
+  if (!siteId) return null;
+  try {
+    return localStorage.getItem(lastSectionKey());
+  } catch {
+    return null;
+  }
+}
+function writeLastSection(section) {
+  if (!siteId || !SECTIONS.includes(section)) return;
+  try {
+    localStorage.setItem(lastSectionKey(), section);
+  } catch {
+    // Not stored: the site opens on Pages next time, which is the default anyway.
+  }
+}
+
 function showSection(section) {
+  writeLastSection(section);
   for (const name of SECTIONS) $(`${name}-section`).hidden = name !== section;
   for (const a of railLinks) {
     if (a.dataset.section === section) a.setAttribute('aria-current', 'page');
@@ -414,13 +434,13 @@ $('rail-sections').addEventListener('click', (e) => {
   history.pushState(null, '', a.href);
   showSection(a.dataset.section);
 });
-window.addEventListener('popstate', () => showSection(sectionFromSearch(location.search)));
+window.addEventListener('popstate', () => showSection(sectionFromSearch(location.search, readLastSection())));
 
 if (!siteId) {
   $('site-name').textContent = 'Site not found';
   showError('No site given. Go back to Sites and pick one.');
 } else if (await loadSite()) {
-  showSection(sectionFromSearch(location.search));
+  showSection(sectionFromSearch(location.search, readLastSection()));
   await loadPosts();
   // ?collection=notes: Notes is the second list on the Posts section; scroll to it
   if (collectionFromSearch(location.search) === 'notes' && !$('notes-title').hidden) $('notes-title').scrollIntoView();

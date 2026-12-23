@@ -59,6 +59,7 @@ function rowToDocument(row) {
       layout: row.layout || undefined,
       section: row.section || undefined,
       access: row.access && row.access !== 'public' ? row.access : undefined,
+      published_fingerprint: row.published_fingerprint || undefined,
     },
     blocks: JSON.parse(row.blocks),
   };
@@ -138,8 +139,8 @@ export function saveDocument(db, doc) {
   const now = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO documents (id, title, slug, collection, status, description, author_id, created, updated, published, tags, image, theme, theme_scope, layout, section, access, regions, blocks, plaintext)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO documents (id, title, slug, collection, status, description, author_id, created, updated, published, tags, image, theme, theme_scope, layout, section, access, regions, blocks, plaintext, published_fingerprint)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
       slug = excluded.slug,
@@ -158,7 +159,8 @@ export function saveDocument(db, doc) {
       access = COALESCE(?, access),
       regions = excluded.regions,
       blocks = excluded.blocks,
-      plaintext = excluded.plaintext
+      plaintext = excluded.plaintext,
+      published_fingerprint = excluded.published_fingerprint
   `).run(
     id,
     meta.title,
@@ -180,6 +182,7 @@ export function saveDocument(db, doc) {
     regions ? JSON.stringify(regions) : null,
     JSON.stringify(blocks),
     plaintext,
+    meta.published_fingerprint || null,
     meta.access || null, // a save that does not set access keeps the stored one
   );
 

@@ -742,3 +742,78 @@ describe('API', () => {
     });
   });
 });
+
+describe('published fingerprint and live state', () => {
+  /** A fresh in-memory API; returns { call(path, opts), db, close }. */
+  async function fresh(options) {
+    const mem = new Database(':memory:');
+    migrate(mem);
+    const router = createRouter();
+    mountApi(router, mem, { rootDir: join(__dirname, '..', '..'), mediaDir: MEDIA_DIR, ...options });
+    const srv = createServer(async (req, res) => {
+      if (!(await router.handle(req, res))) sendJson(res, 404, { error: 'Not found' });
+    });
+    await new Promise((resolve) => srv.listen(0, resolve));
+    const base = `http://localhost:${srv.address().port}`;
+    const call = async (path, { method = 'GET', body } = {}) => {
+      const res = await fetch(base + path, {
+        method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      });
+      return { status: res.status, data: await res.json() };
+    };
+    return { call, db: mem, close: () => { srv.close(); mem.close(); } };
+  }
+  const para = (value) => ({ type: 'paragraph', children: [{ type: 'text', value }] });
+  const body = (text = 'Hi.', meta = {}) => ({ meta: { title: 'FP', slug: 'fp', collection: 'posts', ...meta }, blocks: [para(text)] });
+
+  for (const [mode, options] of [['statusByActions', { statusByActions: true }], ['vp serve', {}]]) {
+    it(`PUT keeps the stored published_fingerprint and ignores the client's (${mode})`, async () => {
+      const api2 = await fresh(options);
+      try {
+        const { data: created } = await api2.call('/api/documents', { method: 'POST', body: body('Hi.', { published_fingerprint: 'client' }) });
+        assert.equal(created.meta.published_fingerprint, undefined);
+        // Stand in for Publish: store a fingerprint directly.
+        api2.db.prepare('UPDATE documents SET published_fingerprint = ? WHERE id = ?').run('stored-fp', created.id);
+        const put = await api2.call(`/api/documents/${created.id}`, { method: 'PUT', body: { meta: { published_fingerprint: 'client' }, blocks: [para('Hi.')] } });
+        assert.equal(put.data.meta.published_fingerprint, 'stored-fp');
+        const again = await api2.call('/api/documents', { method: 'POST', body: { id: created.id, ...body('Hi.', { published_fingerprint: 'client' }) } });
+        assert.equal(again.data.meta.published_fingerprint, 'stored-fp');
+        const stripped = await api2.call(`/api/documents/${created.id}`, { method: 'PUT', body: { meta: { published_fingerprint: null }, blocks: [para('Hi.')] } });
+        assert.equal(stripped.data.meta.published_fingerprint, 'stored-fp');
+      } finally {
+        api2.close();
+      }
+    });
+  }
+
+  it('GET returns live', async () => {
+    const api2 = await fresh({ statusByActions: true });
+    try {
+      const { data: created } = await api2.call('/api/documents', { method: 'POST', body: body() });
+      assert.equal((await api2.call(`/api/documents/${created.id}`)).data.live, 'draft');
+      api2.db.prepare("UPDATE documents SET status = 'published' WHERE id = ?").run(created.id);
+      assert.equal((await api2.call(`/api/documents/${created.id}`)).data.live, 'live-changed');
+    } finally {
+      api2.close();
+    }
+  });
+
+  it("PUT returns live 'live-changed' after a block edit and 'live' after the edit is undone", async () => {
+    const api2 = await fresh({ statusByActions: true });
+    try {
+      const { data: created } = await api2.call('/api/documents', { method: 'POST', body: body('Hi.') });
+      // Publish by hand: published status plus the fingerprint of the saved content.
+      const { publishedFingerprint } = await import('../../src/app/published-fingerprint.js');
+      api2.db.prepare("UPDATE documents SET status = 'published', published_fingerprint = ? WHERE id = ?").run(publishedFingerprint(created), created.id);
+      const url = `/api/documents/${created.id}`;
+      const same = await api2.call(url, { method: 'PUT', body: { blocks: [para('Hi.')] } });
+      assert.equal(same.data.live, 'live');
+      const edited = await api2.call(url, { method: 'PUT', body: { blocks: [para('Changed.')] } });
+      assert.equal(edited.data.live, 'live-changed');
+      const undone = await api2.call(url, { method: 'PUT', body: { blocks: [para('Hi.')] } });
+      assert.equal(undone.data.live, 'live');
+    } finally {
+      api2.close();
+    }
+  });
+});

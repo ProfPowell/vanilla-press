@@ -29,6 +29,7 @@ import {
   syncDocument, unsyncDocument, SyncConflictError, NotOurPageError, takeOverQuestion,
 } from '../sync/to-site.js';
 import { reloadFromSite } from '../sync/from-site.js';
+import { liveState } from '../app/published-fingerprint.js';
 import {
   getCollectionsConfig, preflightSave, writeMediaJson, syncAll,
 } from '../sync/site-files.js';
@@ -124,8 +125,12 @@ export function mountApi(router, db, options) {
 
   /** With statusByActions: `meta` with `status`/`published` taken from `stored` (absent: a draft). */
   function keepStatus(meta, stored) {
-    if (!statusByActions) return meta;
-    const out = { ...meta, status: stored?.status || 'draft' };
+    // Only Publish/Update/Unpublish set the fingerprint: a client's value is never trusted (both modes).
+    const out = { ...meta };
+    if (stored?.published_fingerprint) out.published_fingerprint = stored.published_fingerprint;
+    else delete out.published_fingerprint;
+    if (!statusByActions) return out;
+    out.status = stored?.status || 'draft';
     if (stored?.published) out.published = stored.published;
     else delete out.published;
     return out;
@@ -256,7 +261,7 @@ export function mountApi(router, db, options) {
       sendJson(res, 404, { error: 'Document not found' });
       return;
     }
-    sendJson(res, 200, doc);
+    sendJson(res, 200, { ...doc, live: liveState(doc) });
   });
 
   route.add('POST', '/api/documents', jsonErrors((req, res) => {
@@ -291,7 +296,7 @@ export function mountApi(router, db, options) {
     if (rejectAddress(res, checked, existing)) return;
     if (rejectSave(res, checked)) return;
     const saved = saveDocument(db, checked);
-    if (syncSaved(res, saved, previous)) sendJson(res, 201, withNotices(saved, notices, dropped));
+    if (syncSaved(res, saved, previous)) sendJson(res, 201, { ...withNotices(saved, notices, dropped), live: liveState(saved) });
   }));
 
   route.add('PUT', '/api/documents/:id', jsonErrors((req, res) => {
@@ -329,7 +334,7 @@ export function mountApi(router, db, options) {
     const takeOver = checked.meta.collection === 'pages' && body.takeOver === true;
     if (rejectSave(res, checked, { takeOver })) return;
     const saved = saveDocument(db, checked);
-    if (syncSaved(res, saved, existing, { takeOver })) sendJson(res, 200, withNotices(saved, notices, dropped));
+    if (syncSaved(res, saved, existing, { takeOver })) sendJson(res, 200, { ...withNotices(saved, notices, dropped), live: liveState(saved) });
   }));
 
   // Replace the stored document with its version on disk (after a 409).

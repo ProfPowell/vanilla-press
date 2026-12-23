@@ -10,6 +10,7 @@ import { resolveWorkspace, openWorkspaceDb } from '../../src/workspace/workspace
 import { getDocument, saveDocument } from '../../src/store/content.js';
 import { syncDocument } from '../../src/sync/to-site.js';
 import { makeGitSite, fakeClock, git, write, BUILD_OK, BUILD_FAIL } from './git-site-fixture.js';
+import { publishedFingerprint } from '../../src/app/published-fingerprint.js';
 import { saveCustomTheme, ensureThemeSetting, readSetting, migrateVpTheme } from '../../src/app/site-theme.js';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
@@ -487,6 +488,61 @@ describe('setPublished', () => {
     const res = await setPublished({ site: {}, ws, db, docId: ID, publish: true, deps: deps() });
     assert.equal(res.status, 'saved');
     assert.equal(git(fx.site, 'log', '-1', '--format=%s'), 'Publish: Hello');
+  });
+});
+
+describe('published fingerprint', () => {
+  const pub = (ws, publish = true, d = deps()) => setPublished({ site: {}, ws, db, docId: ID, publish, deps: d });
+
+  test('publish stores published_fingerprint matching the saved doc', async () => {
+    const ws = setup();
+    await pub(ws);
+    const stored = getDocument(db, ID);
+    assert.equal(stored.meta.published_fingerprint, publishedFingerprint(stored));
+    assert.equal(JSON.parse(readFileSync(join(fx.site, 'content', 'posts', 'hello.json'), 'utf8')).meta.published_fingerprint, stored.meta.published_fingerprint);
+  });
+
+  test('update after an edit stores the new fingerprint', async () => {
+    const ws = setup();
+    await pub(ws);
+    const first = getDocument(db, ID).meta.published_fingerprint;
+    edit(ws, ID, 'Changed.');
+    await pub(ws);
+    const stored = getDocument(db, ID);
+    assert.notEqual(stored.meta.published_fingerprint, first);
+    assert.equal(stored.meta.published_fingerprint, publishedFingerprint(stored));
+  });
+
+  test('unpublish removes published_fingerprint', async () => {
+    const ws = setup();
+    await pub(ws);
+    await pub(ws, false);
+    assert.equal(getDocument(db, ID).meta.published_fingerprint, undefined);
+  });
+
+  test('a failed build check restores the previous fingerprint', async () => {
+    const ws = setup();
+    await pub(ws);
+    const first = getDocument(db, ID).meta.published_fingerprint;
+    edit(ws, ID, 'Changed.');
+    write(fx.site, 'build.js', BUILD_FAIL);
+    await assert.rejects(pub(ws), BuildError);
+    assert.equal(getDocument(db, ID).meta.published_fingerprint, first);
+  });
+
+  test('a failed first publish leaves no fingerprint', async () => {
+    const ws = setup();
+    write(fx.site, 'build.js', BUILD_FAIL);
+    await assert.rejects(pub(ws), BuildError);
+    assert.equal(getDocument(db, ID).meta.published_fingerprint, undefined);
+  });
+
+  test('a push failure (status saved) keeps the fingerprint', async () => {
+    const ws = setup({ remote: false });
+    const res = await pub(ws);
+    assert.equal(res.status, 'saved');
+    const stored = getDocument(db, ID);
+    assert.equal(stored.meta.published_fingerprint, publishedFingerprint(stored));
   });
 });
 

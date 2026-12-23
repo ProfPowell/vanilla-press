@@ -41,6 +41,7 @@ import { mediaAccessWarnings } from '../access/media-warnings.js';
 import { itemCardWarnings } from '../catalogs/cards.js';
 import { isMissing } from '../sync/media-library.js';
 import { sectionAccess, documentAccess } from '../sync/section-access.js';
+import { publishedFingerprint } from './published-fingerprint.js';
 
 /** The site's build failed; `log` is the tail of its output. */
 export class BuildError extends Error {
@@ -385,6 +386,8 @@ export async function setPublished({
   const meta = { ...previous.meta, status: publish ? 'published' : 'draft', updated: now };
   if (publish && !meta.published) meta.published = now;
   const candidate = { ...previous, meta };
+  if (publish) meta.published_fingerprint = publishedFingerprint(candidate);
+  else delete meta.published_fingerprint;
   // Only a page asks before replacing a page Vanilla Press didn't write (as its save does);
   // any other collection refuses such a file (422) and never takes it over.
   const isPage = candidate.meta.collection === 'pages';
@@ -449,6 +452,8 @@ export async function setPublished({
       published: previous.meta.published,
       updated: current.meta.updated === saved.meta.updated ? previous.meta.updated : current.meta.updated,
     };
+    if (previous.meta.published_fingerprint) revert.published_fingerprint = previous.meta.published_fingerprint;
+    else delete revert.published_fingerprint;
     const restored = saveDocument(db, { ...current, meta: revert });
     syncDocument(ws, restored, { mediaAlt: mediaAltLookup(db), collectionsConfig, previousDoc: current });
     // The pages this publish took over come back (git has them too, but the working copy should not lose them).

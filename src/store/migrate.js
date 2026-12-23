@@ -51,7 +51,7 @@ export function migrate(db) {
   });
   addMissingColumns(db, 'bluesky_shares', { doc_rkey: 'TEXT', doc_status: "TEXT NOT NULL DEFAULT 'none'" });
   addMissingColumns(db, 'catalogs', { section: 'TEXT' });
-  addMissingColumns(db, 'documents', { image: 'TEXT', theme: 'TEXT', theme_scope: 'TEXT', layout: 'TEXT', regions: 'TEXT', section: 'TEXT', access: "TEXT NOT NULL DEFAULT 'public'" });
+  addMissingColumns(db, 'documents', { image: 'TEXT', theme: 'TEXT', theme_scope: 'TEXT', layout: 'TEXT', regions: 'TEXT', section: 'TEXT', access: "TEXT NOT NULL DEFAULT 'public'", published_fingerprint: 'TEXT' });
   // Before these columns, uploads without alt text stored '' (M2): that means "never written".
   if (mediaAdded.includes('original_name')) db.exec("UPDATE media SET alt = NULL WHERE alt = ''");
 }

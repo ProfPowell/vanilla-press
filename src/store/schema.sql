@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS documents (
   regions     TEXT, -- JSON object: region name -> block AST array
   blocks      TEXT NOT NULL, -- JSON array of block AST
   plaintext   TEXT NOT NULL DEFAULT '',
+  published_fingerprint TEXT, -- what was last published (meta.published_fingerprint)
   UNIQUE(collection, slug)
 );
 

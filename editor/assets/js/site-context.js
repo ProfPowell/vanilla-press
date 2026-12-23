@@ -118,13 +118,16 @@ const NOUNS = { pages: 'page', notes: 'note' };
  * JSON and Block tree. Unpublish is in the menu only in the app (site mode);
  * in `vp serve` it stays in the meta panel.
  * @param {{ status?: string }} meta
- * @param {{ siteMode: boolean, liveUrl: string|null, noun?: string }} ctx
+ * @param {{ siteMode: boolean, liveUrl: string|null, noun?: string, live?: 'draft'|'live'|'live-changed' }} ctx
  * @returns {Array<{ id?: string, text?: string, danger?: boolean, disabled?: boolean, title?: string, separator?: boolean, heading?: string }>}
  */
-export function moreMenuItems(meta, { siteMode, liveUrl, noun = 'post' }) {
+export function moreMenuItems(meta, { siteMode, liveUrl, noun = 'post', live }) {
   const published = meta?.status === 'published';
   const view = [];
   if (liveUrl) view.push({ id: 'live', text: 'View live page' }, { id: 'copy', text: 'Copy link' });
+  // Live and unchanged: the primary button is disabled, but a change the fingerprint misses
+  // (alt text, a layout default, a renderer upgrade) still needs a way to re-publish.
+  if (siteMode && published && live === 'live') view.push({ id: 'update-anyway', text: 'Update live page anyway' });
   const remove = [];
   if (siteMode && published) remove.push({ id: 'unpublish', text: 'Unpublish…', danger: true });
   remove.push(published

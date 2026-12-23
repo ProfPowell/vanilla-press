@@ -206,7 +206,7 @@ function liveUrl(meta) {
 }
 
 function refreshMenu(meta) {
-  els.more.setItems(moreMenuItems(meta, { siteMode: Boolean(SITE), liveUrl: liveUrl(meta), noun: docNoun(meta, collections) }));
+  els.more.setItems(moreMenuItems(meta, { siteMode: Boolean(SITE), liveUrl: liveUrl(meta), noun: docNoun(meta, collections), live: liveState }));
 }
 
 // --- Layout ---
@@ -429,7 +429,7 @@ function refreshPrimary(meta = getCurrentMeta()) {
 }
 
 // The editor's `live` changed (a save, a load, an edit): the same value feeds the status bar
-document.addEventListener('vp-live', (e) => { liveState = e.detail.live; refreshPrimary(); });
+document.addEventListener('vp-live', (e) => { liveState = e.detail.live; refreshPrimary(); if (els) refreshMenu(getCurrentMeta()); });
 
 // The preview answered who can see the post: relabel
 document.addEventListener('vp-shareable', () => refreshPrimary());
@@ -703,6 +703,13 @@ async function onMore(id) {
   const meta = getCurrentMeta();
   switch (id) {
     case 'export': return exportDocument();
+    case 'update-anyway': {
+      if (busy || checking) return;
+      checking = true;
+      let go;
+      try { go = await altCheckPasses('update'); } finally { checking = false; }
+      return go ? runAction('update') : undefined;
+    }
     case 'ast':
       // The block tree takes the panel's place. A hidden panel opens (not
       // remembered) on the tree, even if the tree was left open in it; a

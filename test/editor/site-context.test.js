@@ -128,6 +128,22 @@ describe('editor site context', () => {
     assert.equal(byId(items, 'unpublish').danger, true);
   });
 
+  it('moreMenuItems: a live, unchanged page offers Update live page anyway after Copy link', () => {
+    const items = moreMenuItems({ status: 'published' }, { siteMode: true, liveUrl: 'https://x.test/a/', noun: 'page', live: 'live' });
+    assert.deepEqual(ids(items).filter(Boolean).slice(0, 3), ['live', 'copy', 'update-anyway']);
+    assert.equal(byId(items, 'update-anyway').text, 'Update live page anyway');
+    assert.equal(items.findIndex((i) => i.separator), 3);
+  });
+
+  it('moreMenuItems: no Update anyway for a changed page, a draft, or vp serve', () => {
+    const has = (meta, ctx) => ids(moreMenuItems(meta, { liveUrl: 'https://x.test/', ...ctx })).includes('update-anyway');
+    assert.equal(has({ status: 'published' }, { siteMode: true, live: 'live-changed' }), false);
+    assert.equal(has({ status: 'published' }, { siteMode: true }), false);
+    assert.equal(has({ status: 'draft' }, { siteMode: true, live: 'draft' }), false);
+    assert.equal(has({ status: 'draft' }, { siteMode: true, live: 'live' }), false);
+    assert.equal(has({ status: 'published' }, { siteMode: false, live: 'live' }), false);
+  });
+
   it('moreMenuItems: a draft has no View, Copy or Unpublish', () => {
     const items = moreMenuItems({ status: 'draft' }, { siteMode: true, liveUrl: null, noun: 'note' });
     assert.deepEqual(shape(items), ['Delete note…', '—', 'Developer', 'Export JSON', 'Block tree']);

@@ -13,6 +13,9 @@
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { FILE_ATTRS } from '../schema/example-attrs.js';
+import { allBlockLists } from '../schema/blocks.js';
+import { getAllDocuments } from '../store/content.js';
 
 export const MAX_BYTES = 1_048_576;
 export const SNIFF_BYTES = 8192;
@@ -235,4 +238,37 @@ export function readExample(siteDir, address) {
     if (err instanceof ExampleError) throw err;
     throw new ExampleError(404, `File not found: ${address}`);
   }
+}
+
+const LOOSE_ATTR = /(?:^|[\s<])(src|html-src|css-src|js-src|session-src)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+/** Every example address a block list refers to: component attrs, and attributes written in a component's raw HTML value. */
+function referencedAddresses(nodes, out) {
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object') continue;
+    if (node.type === 'component') {
+      const names = FILE_ATTRS[node.tag];
+      if (names && node.attrs) for (const n of names) if (typeof node.attrs[n] === 'string') out.add(node.attrs[n]);
+      if (typeof node.value === 'string') {
+        for (const m of node.value.matchAll(LOOSE_ATTR)) out.add(m[2] ?? m[3]);
+      }
+    }
+    if (Array.isArray(node.children)) referencedAddresses(node.children, out);
+  }
+}
+
+/**
+ * The pages and posts whose blocks refer to an example by address.
+ * @param {import('better-sqlite3').Database} db
+ * @param {string} address
+ * @returns {Array<{ id: string, title: string, collection: string }>}
+ */
+export function usedOn(db, address) {
+  const found = [];
+  for (const doc of getAllDocuments(db)) {
+    const refs = new Set();
+    for (const list of allBlockLists(doc)) referencedAddresses(list, refs);
+    if (refs.has(address)) found.push({ id: doc.id, title: doc.meta.title, collection: doc.meta.collection });
+  }
+  return found;
 }

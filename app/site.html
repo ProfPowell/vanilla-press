@@ -30,6 +30,7 @@
       <li><a href="#" data-section="posts">Posts</a></li>
       <li><a href="#" data-section="pages">Pages</a></li>
       <li><a href="#" data-section="media">Media</a></li>
+      <li id="rail-examples" hidden><a href="#" data-section="examples">Examples</a></li>
       <li><a href="#" data-section="programs">Programs</a></li>
       <li><a href="#" data-section="components">Components</a></li>
       <li><a href="#" data-section="theme">Theme</a></li>
@@ -159,6 +160,32 @@
           <div id="media-web-edit" class="media-web-edit" hidden></div>
           <web-image-search for="library"></web-image-search>
         </dialog>
+      </section>
+
+      <section id="examples-section" aria-labelledby="examples-title" hidden>
+        <div class="section-head">
+          <div>
+            <h1 id="examples-title">Examples</h1>
+            <p id="examples-summary" class="media-summary"><span id="examples-count"></span> in <code class="mono" id="examples-roots"></code></p>
+          </div>
+        </div>
+        <p id="examples-error" class="error" role="alert" hidden></p>
+        <div class="media-layout">
+        <div class="media-main">
+          <div class="posts-bar">
+            <p class="media-summary">Read only. Change a file in your editor.</p>
+            <div class="media-tools">
+              <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span class="visually-hidden">Search examples</span><input type="search" id="examples-search" placeholder="Search by name" autocomplete="off"/></label>
+            </div>
+          </div>
+          <div id="examples-tree" aria-labelledby="examples-title"></div>
+          <p id="examples-empty" class="empty" hidden><picture><source srcset="/brand/svg/seal-vanilla-medium.svg" media="(prefers-color-scheme: dark)"/><img src="/brand/svg/seal-ink-medium.svg" alt="" width="64" height="64"/></picture><span id="examples-empty-text"></span></p>
+          <p id="examples-truncated" class="media-summary" hidden>Only the first 5,000 files are listed. Use the search to narrow them.</p>
+        </div>
+        <aside id="examples-detail" class="media-detail examples-detail" aria-label="File details">
+          <div id="examples-detail-body"></div>
+        </aside>
+        </div>
       </section>
 
       <section id="programs-section" aria-labelledby="programs-title" hidden>

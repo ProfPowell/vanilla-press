@@ -4,6 +4,7 @@ import { filterPosts, filterCounts, rowModel, emptyText, noteRowModel, listNotes
 import { packageRows, toggleOutcome } from './components-view.js';
 import { SECTIONS, LATER, sectionFromSearch, sectionHref, collectionFromSearch } from './site-nav.js';
 import { syncText, backupText } from './sites-view.js';
+import { showRail } from './examples-view.js';
 import { initNotSentYet } from './not-sent-yet.js';
 import { loadComponent, createComponentElement, setComponentValue } from '/editor/assets/js/component-loader.js';
 
@@ -315,6 +316,7 @@ function showSection(section) {
   if (section === 'media') startMedia();
   else mediaPage?.then((media) => media?.hide());
   if (section === 'pages') startPages();
+  if (section === 'examples') startExamples();
   if (section === 'programs') startPrograms();
   else programsPage?.then((programs) => programs?.hide());
   if (section === 'theme') startTheme();
@@ -370,6 +372,23 @@ function startTheme() {
   themePage.then((theme) => theme?.show());
 }
 
+// Examples is set up on first view, only once; every view refreshes the list.
+let examplesPage = null;
+function startExamples() {
+  examplesPage ||= import('./examples-page.js')
+    .then((m) => m.initExamplesSection({ siteId, root: $('examples-section') }))
+    .catch((err) => showError(err.message));
+  examplesPage.then((examples) => examples?.show());
+}
+
+// The rail entry is there only when the site has example folders.
+async function showExamplesRail() {
+  try {
+    const { roots } = await api(`/api/sites/${encodeURIComponent(siteId)}/examples`);
+    $('rail-examples').hidden = !showRail(roots);
+  } catch { /* stays hidden */ }
+}
+
 // Media is set up on first view, only once; every view refreshes it and applies a ?file= deep link.
 let mediaPage = null;
 function startMedia() {
@@ -407,4 +426,5 @@ if (!siteId) {
   if (collectionFromSearch(location.search) === 'notes' && !$('notes-title').hidden) $('notes-title').scrollIntoView();
   initNotSentYet({ siteId, root: $('not-sent') }).refresh();
   loadBackupStatus();
+  showExamplesRail();
 }

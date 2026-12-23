@@ -453,3 +453,15 @@ a.btn[aria-disabled] { opacity: 0.5; pointer-events: none; }
 .not-sent-error { margin: 0; color: var(--color-danger, #b00020); overflow-wrap: anywhere; }
 .not-sent-error:empty { display: none; }
 .not-sent .actions { display: flex; gap: 0.5rem; }
+
+/* Examples */
+.examples-tree { list-style: none; margin: 1rem 0 0; padding: 0; font-family: var(--font-mono); font-size: 0.875rem; }
+.examples-tree .examples-tree { margin: 0; padding-inline-start: 1.25rem; }
+.examples-tree summary { cursor: pointer; padding-block: 0.25rem; }
+.examples-tree .count { color: var(--color-text-muted); font-size: 0.75rem; }
+.examples-file { display: block; width: 100%; text-align: start; padding: 0.25rem 0.5rem; border-color: transparent; background: none; font: inherit; }
+.examples-file:hover { background: var(--color-surface-alt); }
+.examples-file[aria-pressed="true"] { background: var(--color-surface-alt); font-weight: 600; }
+.examples-detail { max-width: 36rem; }
+.examples-text { max-height: 28rem; overflow: auto; margin: 0; padding: 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-m); background: var(--color-background); font-size: 0.8125rem; white-space: pre; tab-size: 2; }
+.examples-used ul { margin: 0; padding-inline-start: 1.25rem; }

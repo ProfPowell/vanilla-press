@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { SECTIONS, LATER, sectionFromSearch, sectionHref, collectionFromSearch } from '../../app/assets/js/site-nav.js';
 
 test('sections and later items', () => {
-  assert.deepEqual(SECTIONS, ['posts', 'pages', 'media', 'programs', 'components', 'theme', 'layouts', 'social', 'collections']);
+  assert.deepEqual(SECTIONS, ['posts', 'pages', 'media', 'examples', 'programs', 'components', 'theme', 'layouts', 'social', 'collections']);
   assert.deepEqual(LATER, ['Analytics']);
 });
 
 test('sectionFromSearch: a known section, else posts', () => {
   assert.equal(sectionFromSearch('?site=a&section=media'), 'media');
+  assert.equal(sectionFromSearch('?site=a&section=examples'), 'examples');
   assert.equal(sectionFromSearch('?site=a&section=theme'), 'theme');
   assert.equal(sectionFromSearch('?site=a&section=programs'), 'programs');
   assert.equal(sectionFromSearch('?site=a&section=social'), 'social');

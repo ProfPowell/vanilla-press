@@ -313,7 +313,7 @@ export async function startApp({
         site, ws, db, backup, writes, deps: git, liveRefs: createLivePrograms(ws.siteDir, git),
         programsUrl: () => programsUrl,
       });
-      mountExampleRoutes(router, prefix, { ws });
+      mountExampleRoutes(router, prefix, { ws, db });
       mountSocialRoutes(router, prefix, {
         site, ws, db, backup, writes, deps: git, fetch: fetchImpl, cookSocial, marked,
       });

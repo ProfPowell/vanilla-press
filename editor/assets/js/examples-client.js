@@ -7,6 +7,7 @@
  */
 
 import { SITE, apiBase } from './site-context.js';
+import { FILE_ATTRS } from '../../../src/schema/example-attrs.js';
 import { exampleDisplay } from './blocks/example-display.js';
 
 /** @param {string|null} [site] */
@@ -51,13 +52,7 @@ export async function readExample(address, site = SITE) {
   }
 }
 
-/** The attributes that name an example file, by block. */
-export const FILE_ATTRS = {
-  'code-block': ['src'],
-  'browser-window': ['src'],
-  'code-playground': ['html-src', 'css-src', 'js-src'],
-  'terminal-window': ['session-src'],
-};
+export { FILE_ATTRS };
 
 /**
  * The display model for a block: reads the files it names (and, for a browser window's

@@ -30,6 +30,8 @@ import {
 } from '../social-links-preview.js';
 import { SOCIAL_FEED_TAG, socialFeedQuery, applyFeedPreview } from '../social-feed-preview.js';
 import { isMissingMedia, missingText } from '../media-check.js';
+import { FILE_ATTRS, examplesAvailable, exampleModel } from '../examples-client.js';
+import { renderExample } from './example-view.js';
 
 const COMPONENT_TYPES = new Set(['component_leaf', 'component_blocks', 'component_inline']);
 
@@ -122,11 +124,18 @@ class BaseComponentView {
     this.missingNote.hidden = true;
     this.fileCheck = 0;
     this.linksCheck = 0;
-    this.dom.append(this.note, this.missingNote, this.el);
+    // A block that points at an example file shows its text here (display-only: nothing is stored)
+    this.exampleBox = document.createElement('div');
+    this.exampleBox.className = 'pm-example-slot';
+    this.exampleBox.contentEditable = 'false';
+    this.exampleBox.hidden = true;
+    this.exampleCheck = 0;
+    this.dom.append(this.note, this.missingNote, this.el, this.exampleBox);
 
     views.add(this);
     this.refresh();
     this.checkFile();
+    this.showExample();
     this.previewLinks();
   }
 
@@ -151,6 +160,34 @@ class BaseComponentView {
     ).then(([plan]) => {
       if (mine === this.linksCheck && views.has(this)) draw(this.el, plan, SITE);
     });
+  }
+
+  /**
+   * For a block that names an example file (code block, browser window, playground,
+   * terminal): draw the file's text under it, read now. Without a site (`vp serve`)
+   * there are no examples and nothing shows.
+   */
+  showExample() {
+    const tag = this.node.attrs.tag;
+    const names = FILE_ATTRS[tag];
+    if (this.kind === 'inline' || !names || !examplesAvailable()) return;
+    const attrs = this.node.attrs.attrs || {};
+    const mine = ++this.exampleCheck;
+    const named = names.some((n) => attrs[n]);
+    // A code block with a file shows the file, not the code typed in the page
+    if (tag === 'code-block') this.dom.toggleAttribute('data-example-file', Boolean(attrs.src));
+    if (!named) { this.exampleBox.replaceChildren(); this.exampleBox.hidden = true; return; }
+    exampleModel(tag, attrs).then(async (model) => {
+      if (mine !== this.exampleCheck || !views.has(this)) return;
+      let openHref = null;
+      if (model?.open) {
+        try { openHref = `${(await api.getWorkspace()).previewUrl.replace(/\/+$/, '')}${model.address}`; } catch { /* no preview link */ }
+        if (mine !== this.exampleCheck || !views.has(this)) return;
+      }
+      const box = renderExample(model, { openHref });
+      this.exampleBox.replaceChildren(...(box ? [box] : []));
+      this.exampleBox.hidden = !box;
+    }, () => {});
   }
 
   /** For a pdf-viewer: ask whether its src is a library file that no longer exists. */
@@ -196,7 +233,9 @@ class BaseComponentView {
     const prev = this.node;
     this.node = node;
     if (srcChanged) this.checkFile();
-    if (JSON.stringify(this.node.attrs.attrs) !== JSON.stringify(prev.attrs.attrs)) this.previewLinks();
+    const attrsChanged = JSON.stringify(node.attrs.attrs) !== JSON.stringify(prev.attrs.attrs);
+    if (attrsChanged && FILE_ATTRS[node.attrs.tag]) this.showExample();
+    if (attrsChanged) this.previewLinks();
     if (this.contentDOM) this.keepOwnNodes();
     return true;
   }
@@ -226,7 +265,7 @@ class BaseComponentView {
   ignoreMutation(mutation) {
     if (this.kind === 'leaf') return true;
     if (mutation.type === 'selection') return false;
-    if (this.note.contains(mutation.target) || this.missingNote.contains(mutation.target) || mutation.target === this.dom) return true;
+    if (this.note.contains(mutation.target) || this.missingNote.contains(mutation.target) || this.exampleBox.contains(mutation.target) || mutation.target === this.dom) return true;
     if (mutation.target === this.el) {
       // The element sets its own attributes (state, roles)
       if (mutation.type === 'attributes') return true;

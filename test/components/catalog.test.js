@@ -20,8 +20,15 @@ const NO_PUBLISHED_MANIFEST = new Set(['@profpowell/border-wc']);
 const NOT_IN_MANIFEST_YET = new Set(['social-links', 'social-feed', 'item-card']);
 
 // Attributes newer than the installed VB manifest: their hint carries `newer: true` and is added.
-const NEWER_THAN_MANIFEST = { 'theme-picker': new Set(['scope', 'data-label-panel', 'data-label-trigger']) };
+const NEWER_THAN_MANIFEST = {
+  'theme-picker': new Set(['scope', 'data-label-panel', 'data-label-trigger']),
+  'code-block': new Set(['lines']),
+  'terminal-window': new Set(['session-src']),
+};
 const newerOk = (tag, name) => NEWER_THAN_MANIFEST[tag]?.has(name) ?? false;
+
+// Their hints add the file attributes and the attribute descriptions Vanilla Press needs
+const EXAMPLE_HINTS = new Set(['code-block', 'browser-window', 'terminal-window', 'code-playground']);
 
 const elements = CATALOG.flatMap((e) => e.elements.map((el) => ({ pkg: e.package, el })));
 
@@ -74,9 +81,11 @@ describe('component catalog', () => {
           assert.ok(['string', 'number', 'boolean', 'accounts', 'catalog-item'].includes(a.type), `${el.tag} ${a.name} type ${a.type}`);
           if (a.enum) assert.ok(Array.isArray(a.enum) && a.enum.length && a.type === 'string', `${el.tag} ${a.name} enum`);
         }
-        for (const k of [...Object.keys(el.defaults), ...el.advanced]) assert.ok(byName.has(k), `${el.tag} ${k} not in its hint`);
+        // The example-file hints only refine a manifest's attributes, so they need not list the rest
+        if (!EXAMPLE_HINTS.has(el.tag)) for (const k of [...Object.keys(el.defaults), ...el.advanced]) assert.ok(byName.has(k), `${el.tag} ${k} not in its hint`);
         for (const [k, v] of Object.entries(el.defaults)) {
           const def = byName.get(k);
+          if (!def && EXAMPLE_HINTS.has(el.tag)) continue;
           if (def.enum) assert.ok(def.enum.includes(v), `${el.tag} default ${k}=${v} not in its enum`);
           if (def.type === 'number') assert.equal(typeof v, 'number', `${el.tag} default ${k}`);
           if (def.type === 'boolean') assert.equal(typeof v, 'boolean', `${el.tag} default ${k}`);
@@ -151,6 +160,23 @@ describe('component catalog', () => {
     assert.equal(byTag['marquee-wc'].kind, 'text');
     // R16: <foot-notes> collects the <foot-note> elements above it and wraps no authored content
     assert.equal(byTag['foot-notes'].kind, 'none');
+  });
+
+  it('the example-file blocks name their file attributes and describe them', () => {
+    const index = componentIndex(describeComponents({ siteDir: null, vpRoot }), { enabledOnly: false });
+    const want = {
+      'code-block': { files: ['src'], attrs: ['src', 'lines', 'highlight-lines', 'show-lines', 'filename'] },
+      'browser-window': { files: ['src'], attrs: ['src'] },
+      'code-playground': { files: ['html-src', 'css-src', 'js-src'], attrs: ['html-src', 'css-src', 'js-src'] },
+      'terminal-window': { files: ['session-src'], attrs: ['session-src'] },
+    };
+    for (const [tag, { files, attrs }] of Object.entries(want)) {
+      const d = index.get(tag);
+      assert.deepEqual(d.fileAttrs, files, `${tag} fileAttrs`);
+      const names = new Set(d.attributes.map((a) => a.name));
+      for (const a of attrs) assert.ok(names.has(a), `${tag} ${a}`);
+      assert.ok(!d.attributes.some((a) => 'newer' in a), `${tag} newer leaked`);
+    }
   });
 
   it('tags are unique across the catalog', () => {

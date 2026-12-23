@@ -25,6 +25,9 @@ import { api } from '../api-client.js';
 import { pickerKind } from '../media-insert.js';
 import { openMediaPicker } from './media-picker.js';
 import { mediaItemSrc } from '../../../../src/media/usage.js';
+import { examplesAvailable } from '../examples-client.js';
+import { exampleFilter } from '../blocks/example-display.js';
+import { openExamplePicker } from './example-picker.js';
 
 /** Text fields that hold a media file's URL get a Choose… button. */
 const MEDIA_FIELDS = new Set(['src', 'poster']);
@@ -140,9 +143,13 @@ export class ComponentSettings extends HTMLElement {
       const labelEl = el('label', { for: id }, field.label);
       const hint = hintId ? el('small', { id: hintId, class: 'hint' }, field.description) : null;
       if (field.control === 'checkbox') return el('div', { class: 'field field-check' }, input, labelEl, hint);
-      const choose = input.type === 'text' && MEDIA_FIELDS.has(field.name)
-        ? this.chooseButton(input, pickerKind(tag, field.name), field.label)
-        : null;
+      // A file attribute of a block that points at an example file: Choose example… (the app's editor only)
+      const isExample = input.type === 'text' && examplesAvailable() && (desc.fileAttrs || []).includes(field.name);
+      const choose = isExample
+        ? this.chooseExampleButton(input, tag, field)
+        : input.type === 'text' && MEDIA_FIELDS.has(field.name)
+          ? this.chooseButton(input, pickerKind(tag, field.name), field.label)
+          : null;
       return el('div', { class: 'field' }, labelEl,
         choose ? el('div', { class: 'field-with-button' }, input, choose) : input, hint);
     };
@@ -303,6 +310,18 @@ export class ComponentSettings extends HTMLElement {
       if (!item || !input.isConnected) return;
       // A library file's URL, or a linked item's remote URL (an Unsplash photo)
       input.value = mediaItemSrc(item);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    return button;
+  }
+
+  /** A Choose example… button for an example file attribute: the picked address goes through the usual edit path. */
+  chooseExampleButton(input, tag, field) {
+    const button = el('button', { type: 'button', class: 'choose-media choose-example', 'aria-label': `Choose an example for ${field.label}` }, 'Choose example…');
+    button.addEventListener('click', async () => {
+      const address = await openExamplePicker({ filter: exampleFilter(tag, field.name), current: input.value, title: `Choose an example for ${field.label}` });
+      if (!address || !input.isConnected) return;
+      input.value = address;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     return button;

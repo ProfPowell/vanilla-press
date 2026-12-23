@@ -13,9 +13,11 @@
  * `icon` is a short icon name for the palette.
  * @typedef {{ tag: string, label: string, icon: string, description: string, group: string,
  *   kind: ContentKind, codeWrap?: 'text'|'template'|'script', codeLanguage?: string,
- *   defaults: Record<string, string|number|boolean>, advanced: string[] }} ElementHint
+ *   defaults: Record<string, string|number|boolean>, advanced: string[], fileAttrs?: string[] }} ElementHint
  */
 /**
+ * `fileAttrs` (optional) names the attributes that hold an example file's address
+ * (a site's `src/examples`, see src/examples): the editor offers "Choose example…" for them.
  * `attributes` (optional) is only for packages whose published tarball has no
  * custom-elements.json: their README attribute table, in AttrDef shape. It is
  * used when the manifest declares nothing for the tag; a manifest wins, except that
@@ -39,7 +41,16 @@ export const CATALOG = [
         description: 'Syntax-highlighted code with a copy button.',
         kind: 'code', codeWrap: 'text', codeLanguage: 'language',
         defaults: { language: 'javascript' },
-        advanced: ['theme', 'data-page-theme', 'lazy', 'src', 'copy-text', 'copied-text', 'show-share', 'show-download', 'no-copy', 'focus-mode', 'max-height'],
+        fileAttrs: ['src'],
+        // `lines` is Vanilla Press's own (an example file's line range); the rest the manifest declares
+        attributes: [
+          { name: 'src', type: 'string', description: "An example file's address: the page shows its text, read at build." },
+          { name: 'lines', newer: true, type: 'string', description: 'Which lines of the example file to show: 12, 12-30 or 12- (1-based).' },
+          { name: 'highlight-lines', type: 'string', description: 'Lines to mark, by the file\'s own numbers: 3, 5-7.' },
+          { name: 'show-lines', type: 'string', description: 'Show line numbers.' },
+          { name: 'filename', type: 'string', description: 'A file name shown above the code.' },
+        ],
+        advanced: ['theme', 'data-page-theme', 'lazy', 'copy-text', 'copied-text', 'show-share', 'show-download', 'no-copy', 'focus-mode', 'max-height'],
       },
     ],
   },
@@ -52,7 +63,11 @@ export const CATALOG = [
         description: 'A browser chrome around a screenshot or content.',
         kind: 'blocks',
         defaults: { url: 'https://example.com', title: 'Demo' },
-        advanced: ['shadow', 'src', 'device', 'device-color', 'orientation', 'show-safe-areas', 'allow', 'allowfullscreen', 'referrerpolicy'],
+        fileAttrs: ['src'],
+        attributes: [
+          { name: 'src', type: 'string', description: "An example page's address (its URL defaults to it)." },
+        ],
+        advanced: ['shadow', 'device', 'device-color', 'orientation', 'show-safe-areas', 'allow', 'allowfullscreen', 'referrerpolicy'],
       },
     ],
   },
@@ -65,6 +80,10 @@ export const CATALOG = [
         description: 'A terminal emulator window with a welcome message.',
         kind: 'none',
         defaults: { title: 'Terminal', prompt: '$ ', welcome: 'Welcome! Type help for commands.' },
+        fileAttrs: ['session-src'],
+        attributes: [
+          { name: 'session-src', newer: true, type: 'string', description: "A session file's address (.session or .txt): played read-only." },
+        ],
         advanced: ['theme', 'cursor-style', 'cursor-blink', 'font-family', 'font-size', 'line-height', 'typing-effect', 'typing-speed', 'show-header', 'show-controls', 'show-copy', 'show-theme-toggle', 'readonly', 'max-lines', 'enable-vfs', 'persist-history', 'force-animations'],
       },
     ],
@@ -81,6 +100,12 @@ export const CATALOG = [
         // The manifest declares inherit-theme untyped (a string); the element treats it
         // as on unless its value is "false"
         defaults: { 'inherit-theme': 'true' },
+        fileAttrs: ['html-src', 'css-src', 'js-src'],
+        attributes: [
+          { name: 'html-src', type: 'string', description: "An example .html file's address." },
+          { name: 'css-src', type: 'string', description: "An example .css file's address." },
+          { name: 'js-src', type: 'string', description: "An example .js file's address." },
+        ],
         advanced: ['mode', 'run-mode', 'debounce', 'preview-position', 'show-console', 'persist', 'fit-preview', 'head-src'],
       },
     ],

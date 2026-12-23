@@ -229,6 +229,13 @@ editor-shell.has-header .site-header {
   background: transparent;
 }
 
+.more-menu .menu-heading {
+  display: block;
+  padding: var(--size-2xs, 4px) var(--size-s) 0;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-subtle);
+}
+
 .more-menu .menu-rule {
   height: 1px;
   margin-block: 6px;

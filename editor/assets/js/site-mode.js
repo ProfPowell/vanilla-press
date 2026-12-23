@@ -35,7 +35,7 @@
 
 import {
   SITE, backupOutcome, publishFailure, keepPollingBackup, createLiveTracker,
-  primaryAction, backLink, moreMenuItems, confirmText, actionPendingText, publishFailureNotice, LIVE_NOTICE_KEY, afterAction, heldOnLoad, restrictedDoneText,
+  primaryAction, backLink, docNoun, moreMenuItems, confirmText, actionPendingText, publishFailureNotice, LIVE_NOTICE_KEY, afterAction, heldOnLoad, restrictedDoneText,
   withTakeOver, TAKE_OVER_DECLINED,
 } from './site-context.js';
 import { api } from './api-client.js';
@@ -206,7 +206,7 @@ function liveUrl(meta) {
 }
 
 function refreshMenu(meta) {
-  els.more.setItems(moreMenuItems(meta, { siteMode: Boolean(SITE), liveUrl: liveUrl(meta) }));
+  els.more.setItems(moreMenuItems(meta, { siteMode: Boolean(SITE), liveUrl: liveUrl(meta), noun: docNoun(meta, collections) }));
 }
 
 // --- Layout ---
@@ -717,10 +717,22 @@ async function onMore(id) {
       if (url) window.open(url, '_blank', 'noopener');
       return;
     }
+    case 'copy': {
+      await siteInfoLoaded;
+      const url = liveUrl(meta);
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        notify('done', 'Link copied');
+      } catch (err) {
+        notify('error', `Could not copy the link: ${err?.message || 'the clipboard is not available'}`);
+      }
+      return;
+    }
     case 'unpublish': {
       // The confirmation names the live URL, which needs the site's address
       await siteInfoLoaded;
-      const text = confirmText('unpublish', { title: meta.title || 'Untitled', liveUrl: liveUrl(meta), short: isShortPost(meta) });
+      const text = confirmText('unpublish', { title: meta.title || 'Untitled', liveUrl: liveUrl(meta), short: isShortPost(meta), noun: docNoun(meta, collections) });
       // A post with sent Bluesky posts offers to delete them too (ticked)
       const sent = hasSent(await sharesOf(getCurrentDocId()));
       const box = sent ? deleteChoice() : null;
@@ -728,7 +740,7 @@ async function onMore(id) {
       return;
     }
     case 'delete':
-      if (await els.confirm.ask(confirmText('delete', { title: meta.title || 'Untitled', liveUrl: null, short: isShortPost(meta) }))) deleteCurrent();
+      if (await els.confirm.ask(confirmText('delete', { title: meta.title || 'Untitled', liveUrl: null, short: isShortPost(meta), noun: docNoun(meta, collections) }))) deleteCurrent();
       return;
     default:
   }

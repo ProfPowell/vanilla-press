@@ -99,44 +99,64 @@ export function backLink(meta, collectionsConfig, siteId) {
 }
 
 /**
- * The items of the header's "⋯" menu, in order. Unpublish is in the menu
- * only in the app (site mode); in `vp serve` it stays in the meta panel.
- * @param {{ status?: string }} meta
- * @param {{ siteMode: boolean, liveUrl: string|null }} ctx
- * @returns {Array<{ id: 'export'|'ast'|'live'|'delete'|'unpublish', text: string, danger?: boolean, disabled?: boolean, title?: string }>}
+ * What a document is called in the menu and confirmations: the collection's
+ * configured `singular`, else page / note, else post.
+ * @param {{ collection?: string }} meta
+ * @param {Record<string, { singular?: string }>} [collectionsConfig]
+ * @returns {string}
  */
-export function moreMenuItems(meta, { siteMode, liveUrl }) {
+export function docNoun(meta, collectionsConfig) {
+  const name = meta?.collection || 'posts';
+  return collectionsConfig?.[name]?.singular || NOUNS[name] || 'post';
+}
+
+const NOUNS = { pages: 'page', notes: 'note' };
+
+/**
+ * The items of the header's "⋯" menu, in groups: View live page and Copy link
+ * (when live); Unpublish… and Delete; then a Developer heading with Export
+ * JSON and Block tree. Unpublish is in the menu only in the app (site mode);
+ * in `vp serve` it stays in the meta panel.
+ * @param {{ status?: string }} meta
+ * @param {{ siteMode: boolean, liveUrl: string|null, noun?: string }} ctx
+ * @returns {Array<{ id?: string, text?: string, danger?: boolean, disabled?: boolean, title?: string, separator?: boolean, heading?: string }>}
+ */
+export function moreMenuItems(meta, { siteMode, liveUrl, noun = 'post' }) {
   const published = meta?.status === 'published';
-  const items = [
+  const view = [];
+  if (liveUrl) view.push({ id: 'live', text: 'View live page' }, { id: 'copy', text: 'Copy link' });
+  const remove = [];
+  if (siteMode && published) remove.push({ id: 'unpublish', text: 'Unpublish…', danger: true });
+  remove.push(published
+    ? { id: 'delete', text: `Delete ${noun}…`, danger: true, disabled: true, title: 'Unpublish it first' }
+    : { id: 'delete', text: `Delete ${noun}…`, danger: true });
+  const developer = [
+    { heading: 'Developer' },
     { id: 'export', text: 'Export JSON' },
-    { id: 'ast', text: 'Show block tree (AST)' },
+    { id: 'ast', text: 'Block tree' },
   ];
-  if (liveUrl) items.push({ id: 'live', text: 'View live page' });
-  items.push(published
-    ? { id: 'delete', text: 'Delete post…', danger: true, disabled: true, title: 'Unpublish it first' }
-    : { id: 'delete', text: 'Delete post…', danger: true });
-  if (siteMode && published) items.push({ id: 'unpublish', text: 'Unpublish…', danger: true });
-  return items;
+  return [view, remove, developer].filter((g) => g.length)
+    .flatMap((g, i) => (i ? [{ separator: true }, ...g] : g));
 }
 
 /**
  * The words of an Unpublish or Delete confirmation.
  * @param {'unpublish'|'delete'} kind
- * @param {{ title: string, liveUrl: string|null, short?: boolean }} post - short: a short post (it has no title)
+ * @param {{ title: string, liveUrl: string|null, short?: boolean, noun?: string }} post - short: a short post (it has no title)
  * @returns {{ heading: string, body: string, confirm: string }}
  */
-export function confirmText(kind, { title, liveUrl, short = false }) {
+export function confirmText(kind, { title, liveUrl, short = false, noun = 'post' }) {
   const what = short ? 'this short post' : `"${title}"`;
   if (kind === 'delete') {
     return {
       heading: `Delete ${what}?`,
-      body: 'This removes the post and its page file. It can be recovered only from git history.',
-      confirm: 'Delete post',
+      body: `This removes the ${noun} and its page file. It can be recovered only from git history.`,
+      confirm: `Delete ${noun}`,
     };
   }
   return {
     heading: `Unpublish ${what}?`,
-    body: `${liveUrl || 'The live page'} stops working once the site rebuilds. The post stays here as a draft.`,
+    body: `${liveUrl || 'The live page'} stops working once the site rebuilds. The ${noun} stays here as a draft.`,
     confirm: 'Unpublish',
   };
 }

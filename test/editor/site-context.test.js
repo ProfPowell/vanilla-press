@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   siteFromSearch, apiBase, displayMediaUrl, storedMediaUrl, backupOutcome, publishFailure,
-  keepPollingBackup, createLiveTracker, primaryAction, backLink, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  keepPollingBackup, createLiveTracker, primaryAction, backLink, docNoun, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
   saveErrorMessage, takeOverAsk, withTakeOver, TAKE_OVER_DECLINED,
 } from '../../editor/assets/js/site-context.js';
 
@@ -116,31 +116,52 @@ describe('editor site context', () => {
   const ids = (items) => items.map((i) => i.id);
   const byId = (items, id) => items.find((i) => i.id === id);
 
-  it('moreMenuItems: a published post in site mode with a live url', () => {
-    const items = moreMenuItems({ status: 'published' }, { siteMode: true, liveUrl: 'https://x.test/a/' });
-    assert.deepEqual(ids(items), ['export', 'ast', 'live', 'delete', 'unpublish']);
-    assert.equal(byId(items, 'delete').text, 'Delete post…');
-    assert.equal(byId(items, 'delete').danger, true);
+  const shape = (items) => items.map((i) => (i.separator ? '—' : i.heading || i.text));
+
+  it('moreMenuItems: a live page, grouped', () => {
+    const items = moreMenuItems({ status: 'published' }, { siteMode: true, liveUrl: 'https://x.test/a/', noun: 'page' });
+    assert.deepEqual(shape(items), ['View live page', 'Copy link', '—', 'Unpublish…', 'Delete page…', '—', 'Developer', 'Export JSON', 'Block tree']);
+    assert.deepEqual(ids(items).filter(Boolean), ['live', 'copy', 'unpublish', 'delete', 'export', 'ast']);
     assert.equal(byId(items, 'delete').disabled, true);
-    assert.equal(byId(items, 'unpublish').text, 'Unpublish…');
+    assert.equal(byId(items, 'delete').title, 'Unpublish it first');
+    assert.equal(byId(items, 'delete').danger, true);
     assert.equal(byId(items, 'unpublish').danger, true);
   });
 
-  it('moreMenuItems: a draft can be deleted and has no Unpublish', () => {
-    const items = moreMenuItems({ status: 'draft' }, { siteMode: true, liveUrl: null });
-    assert.deepEqual(ids(items), ['export', 'ast', 'delete']);
+  it('moreMenuItems: a draft has no View, Copy or Unpublish', () => {
+    const items = moreMenuItems({ status: 'draft' }, { siteMode: true, liveUrl: null, noun: 'note' });
+    assert.deepEqual(shape(items), ['Delete note…', '—', 'Developer', 'Export JSON', 'Block tree']);
     assert.notEqual(byId(items, 'delete').disabled, true);
   });
 
   it('moreMenuItems: fixture mode keeps Unpublish in the meta panel', () => {
     const items = moreMenuItems({ status: 'published' }, { siteMode: false, liveUrl: null });
-    assert.deepEqual(ids(items), ['export', 'ast', 'delete']);
+    assert.deepEqual(shape(items), ['Delete post…', '—', 'Developer', 'Export JSON', 'Block tree']);
     assert.equal(byId(items, 'delete').disabled, true);
   });
 
-  it('moreMenuItems: View live page needs a live url', () => {
-    assert.ok(!ids(moreMenuItems({ status: 'published' }, { siteMode: true, liveUrl: null })).includes('live'));
+  it('moreMenuItems: View and Copy need a live url', () => {
+    assert.ok(!ids(moreMenuItems({ status: 'published' }, { siteMode: true, liveUrl: null })).includes('copy'));
     assert.ok(ids(moreMenuItems({ status: 'draft' }, { siteMode: true, liveUrl: 'https://x.test/' })).includes('live'));
+  });
+
+  it('docNoun: page, note, post; a configured singular wins', () => {
+    assert.equal(docNoun({ collection: 'pages' }), 'page');
+    assert.equal(docNoun({ collection: 'notes' }), 'note');
+    assert.equal(docNoun({ collection: 'posts' }), 'post');
+    assert.equal(docNoun({ collection: 'recipes' }), 'post');
+    assert.equal(docNoun({}), 'post');
+    assert.equal(docNoun({ collection: 'recipes' }, { recipes: { singular: 'recipe' } }), 'recipe');
+    assert.equal(docNoun({ collection: 'pages' }, { pages: { singular: 'sheet' } }), 'sheet');
+  });
+
+  it('confirmText uses the noun', () => {
+    const c = confirmText('delete', { title: 'About', liveUrl: null, noun: 'page' });
+    assert.equal(c.confirm, 'Delete page');
+    assert.match(c.body, /removes the page/);
+    assert.doesNotMatch(c.body, /post/);
+    assert.match(confirmText('unpublish', { title: 'About', liveUrl: null, noun: 'page' }).body, /The page stays here/);
+    assert.equal(confirmText('delete', { title: '', liveUrl: null, short: true, noun: 'note' }).confirm, 'Delete note');
   });
 
   it('confirmation for unpublish names the live url', () => {

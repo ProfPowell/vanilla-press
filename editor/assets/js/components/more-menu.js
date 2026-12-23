@@ -1,7 +1,8 @@
 /**
  * <more-menu> — the "⋯" button and its menu (light DOM).
  *
- * `setItems([{ id, text, danger?, disabled?, title? }])` fills the menu. A
+ * `setItems([{ id, text, danger?, disabled?, title? }])` fills the menu; `{ separator: true }`
+ * and `{ heading }` items are not focusable and the arrow keys skip them. A
  * disabled item stays focusable (`aria-disabled`) so its title can say why.
  * Keys: arrows, Home and End move; Escape closes and focuses the button.
  * Choosing an item closes the menu and fires `more-select` with `detail.id`.
@@ -53,17 +54,26 @@ export class MoreMenu extends HTMLElement {
     });
   }
 
-  /** @param {Array<{ id: string, text: string, danger?: boolean, disabled?: boolean, title?: string }>} items */
+  /** @param {Array<{ id?: string, text?: string, danger?: boolean, disabled?: boolean, title?: string, separator?: boolean, heading?: string }>} items */
   setItems(items) {
     // Rebuilding while open would detach the focused item: remember its place and restore focus
     const focusedAt = this.menu.hidden ? -1 : this.items.indexOf(document.activeElement);
     const nodes = [];
     for (const item of items) {
-      if (item.danger && !nodes.some((n) => n.className === 'menu-rule')) {
+      if (item.separator) {
         const rule = document.createElement('span');
         rule.className = 'menu-rule';
         rule.setAttribute('role', 'separator');
         nodes.push(rule);
+        continue;
+      }
+      if (item.heading) {
+        const h = document.createElement('span');
+        h.className = 'menu-heading';
+        h.setAttribute('role', 'presentation');
+        h.textContent = item.heading;
+        nodes.push(h);
+        continue;
       }
       const b = document.createElement('button');
       b.type = 'button';

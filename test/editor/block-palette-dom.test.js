@@ -84,3 +84,85 @@ describe('block menu css', () => {
     assert.match(css, /@media \(forced-colors: active\)[\s\S]*\.palette-item\.selected/);
   });
 });
+
+describe('block menu: Emoji and Symbol', () => {
+  let schema; let fromBlockAst; let EditorState; let TextSelection; let setCharActions; let savedWindow;
+  before(async () => {
+    ({ schema } = await import('../../editor/assets/js/schema.js'));
+    ({ fromBlockAst } = await import('../../editor/assets/js/ast.js'));
+    ({ EditorState, TextSelection } = await import('prosemirror-state'));
+    ({ setCharActions } = await import('../../editor/assets/js/chars/char-actions.js'));
+    // open() follows scrolling and resizing; linkedom has no layout
+    savedWindow = globalThis.window;
+    globalThis.window = { addEventListener() {}, removeEventListener() {}, innerHeight: 800 };
+  });
+  after(() => { globalThis.window = savedWindow; });
+
+  /** A post whose body is a paragraph holding the typed `/`, the caret after it; and a fake view. */
+  function slashView() {
+    const doc = fromBlockAst([
+      { type: 'paragraph', children: [{ type: 'text', value: 'Before' }] },
+      { type: 'paragraph', children: [{ type: 'text', value: '/' }] },
+    ], schema, { title: 'T' });
+    let slashAt = null;
+    doc.descendants((node, pos) => { if (node.isText && node.text === '/') slashAt = pos; });
+    let state = EditorState.create({ doc, selection: TextSelection.create(doc, slashAt + 1) });
+    const view = {
+      get state() { return state; },
+      dispatch(tr) { state = state.apply(tr); },
+      focus() {}, coordsAtPos: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    };
+    return { view, slashAt, get state() { return state; } };
+  }
+
+  for (const [query, label, opener] of [['emo', 'Emoji…', 'openEmoji'], ['symb', 'Symbol…', 'openSymbols']]) {
+    it(`"${query}" lists ${label}; choosing it opens the picker at the caret, with no "/${query}" left`, () => {
+      const calls = [];
+      setCharActions({ openEmoji: () => calls.push('openEmoji'), openSymbols: () => calls.push('openSymbols') });
+      try {
+        const ctx = slashView();
+        palette.open(ctx.view, ctx.slashAt);
+        for (const ch of query) palette.updateFilter(ch);
+        assert.equal(options()[0].querySelector('.palette-label').textContent, label);
+        let caretWhenRun = null;
+        const real = { openEmoji: () => { caretWhenRun = ctx.state.selection; calls.push('openEmoji'); },
+          openSymbols: () => { caretWhenRun = ctx.state.selection; calls.push('openSymbols'); } };
+        setCharActions(real);
+        palette.selectCurrent();
+        assert.deepEqual(calls, [opener]);
+        assert.equal(palette.visible, false);
+        const body = ctx.state.doc.child(2);
+        assert.equal(body.type.name, 'paragraph');
+        assert.equal(body.textContent, '');
+        assert.doesNotMatch(ctx.state.doc.textContent, /\//);
+        // The caret stays in that (now empty) paragraph, where the character goes
+        assert.ok(caretWhenRun.empty);
+        assert.equal(caretWhenRun.$from.parent, body);
+      } finally {
+        setCharActions(null);
+      }
+    });
+  }
+
+  it('from a block\'s + handle: a new empty paragraph after it takes the caret', () => {
+    const calls = [];
+    setCharActions({ openEmoji: () => calls.push('openEmoji'), openSymbols: () => {} });
+    try {
+      const ctx = slashView();
+      const after = ctx.state.doc.child(0).nodeSize + ctx.state.doc.child(1).nodeSize;
+      palette.open(ctx.view, after, { insertAfter: after });
+      palette.insertBlock(palette._allEntries.find((e) => e.id === 'emoji'));
+      assert.deepEqual(calls, ['openEmoji']);
+      assert.equal(ctx.state.doc.child(1).textContent, 'Before');
+      assert.equal(ctx.state.doc.child(2).textContent, '');
+      assert.equal(ctx.state.selection.$from.parent, ctx.state.doc.child(2));
+    } finally {
+      setCharActions(null);
+    }
+  });
+
+  it('is not offered when no picker is mounted', () => {
+    setCharActions(null);
+    assert.ok(!palette._allEntries.some((e) => e.id === 'emoji' || e.id === 'symbol'));
+  });
+});

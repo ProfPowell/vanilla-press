@@ -13,12 +13,16 @@
  * text that isn't empty, `/` opens where a word could start (`slashOpens`). A component is
  * inserted unnamed and selected: the inspector picks its tag.
  *
+ * Emoji… and Symbol… (`run` entries, offered in text) insert no node: they
+ * open the pickers of chars/char-insert.js at the caret.
+ *
  * @module editor/layout-editor/palette
  */
 
 import { Plugin, Selection, NodeSelection, TextSelection } from 'prosemirror-state';
 import { placePopover } from '../popover-place.js';
 import { dropSlotConditions } from './inspector-model.js';
+import { charActions, canInsertChar } from '../chars/char-actions.js';
 
 /** VB layout elements offered as containers. */
 const LAYOUT_ELEMENTS = [
@@ -56,6 +60,15 @@ export const ENTRIES = [
   {
     id: 'line-break', label: 'Line break', description: '<br>', icon: '↵', category: 'inline',
     inline: true, caretAfter: true, create: (s) => s.nodes.hard_break.create(),
+  },
+  // A character at the caret: the picker opens there (no node of its own)
+  {
+    id: 'emoji', label: 'Emoji\u2026', description: 'Search and insert an emoji', icon: '\ud83d\ude00', category: 'inline',
+    inline: true, run: () => charActions()?.openEmoji(),
+  },
+  {
+    id: 'symbol', label: 'Symbol\u2026', description: 'Typographic characters and invisible spaces', icon: '\u03a9', category: 'inline',
+    inline: true, run: () => charActions()?.openSymbols(),
   },
 
   // Text
@@ -322,6 +335,13 @@ function place(state, entry, node) {
   return { from: target.from, tr: placeNode(state, target, node) };
 }
 
+/** Whether a character can go at the selection: a text caret (or range) in a block that takes text. */
+function canInsertText(state) {
+  if (state.selection instanceof NodeSelection) return false;
+  if (!canInsertChar(state)) return false;
+  return !!state.selection.$from.parent.type.contentMatch.matchType(state.schema.nodes.text);
+}
+
 /**
  * The entries that fit at the caret.
  * @param {import('prosemirror-state').EditorState} state
@@ -330,6 +350,7 @@ function place(state, entry, node) {
 export function paletteItems(state, extra = []) {
   const before = layoutViolations(state.doc);
   return [...ENTRIES, ...extra].filter((entry) => {
+    if (entry.run) return canInsertText(state);
     const { tr } = place(state, entry, entry.create(state.schema, state.doc));
     return tr !== null && !addsViolation(before, layoutViolations(tr.doc));
   });
@@ -341,6 +362,7 @@ export function paletteItems(state, extra = []) {
  * doesn't fit.
  */
 export function insertEntry(state, entry) {
+  if (entry.run) return null;
   const node = entry.create(state.schema, state.doc);
   const { from, tr } = place(state, entry, node);
   if (!tr) return null;
@@ -386,7 +408,8 @@ export class LayoutPalette {
   open(view, { literal = false } = {}) {
     this.view = view;
     this.literal = literal;
-    this.entries = paletteItems(view.state, this.extraEntries(view.state));
+    // Emoji and Symbol only once the page has mounted the pickers
+    this.entries = paletteItems(view.state, this.extraEntries(view.state)).filter((e) => !e.run || charActions());
     this.filter = '';
     this.selected = 0;
     this.visible = true;
@@ -466,6 +489,12 @@ export class LayoutPalette {
 
   choose(entry) {
     if (!entry || !this.view) return;
+    if (entry.run) {
+      this.close();
+      this.view.focus();
+      entry.run(this.view);
+      return;
+    }
     const tr = insertEntry(this.view.state, entry);
     this.close();
     if (tr) this.view.dispatch(tr);
@@ -511,7 +540,9 @@ export class LayoutPalette {
       desc.textContent = entry.description;
       text.append(label, desc);
       item.append(icon, text);
-      item.addEventListener('mousedown', (e) => { e.preventDefault(); this.choose(entry); });
+      // A picker opens on the click, not before it: the click would close it
+      item.addEventListener('mousedown', (e) => { e.preventDefault(); if (!entry.run) this.choose(entry); });
+      if (entry.run) item.addEventListener('click', () => this.choose(entry));
       item.addEventListener('mousemove', () => { if (this.selected !== idx) { this.selected = idx; this.highlight(); } });
       this.el.append(item);
       this.items.push({ entry, el: item });

@@ -86,7 +86,6 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
     abstractField: $('[data-le-abstract-field]'),
     abstract: $('[data-le-abstract]'),
     add: $('[data-le-add]'),
-    chars: $('[data-le-chars]'),
     head: $('[data-le-head]'),
     save: $('[data-le-save]'),
     status: $('[data-le-status]'),
@@ -109,6 +108,11 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
   let edits = 0;
   let saving = false;
   const palette = new LayoutPalette();
+  // Emoji and Symbols: opened from the / palette (Emoji…, Symbol…), at the caret
+  const charHost = document.createElement('div');
+  charHost.className = 'char-insert-host';
+  document.body.append(charHost);
+  const chars = mountCharInsert(charHost, { getView: () => view, buttons: false });
   /** The inspector's site context; document fields until the route answers. */
   let context = { documentFields: DOCUMENT_FIELDS };
   const inspector = els.inspector ? createInspector({
@@ -201,7 +205,7 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
     // Head is off whenever it is hidden (fillBar)
     els.head.disabled = on || els.head.hidden;
     // The canvas stays readable (read-only); the inspector and Emoji and Symbols take no input
-    for (const el of [els.inspector, els.chars]) el?.toggleAttribute('inert', on);
+    for (const el of [els.inspector, charHost]) el?.toggleAttribute('inert', on);
   }
 
   /** Put a copy in the editor, unsaved, against the hash it was made on. */
@@ -426,8 +430,6 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
   els.save.addEventListener('click', onSave);
   els.head.addEventListener('click', onHead);
   els.back.addEventListener('click', onBack);
-  // Emoji and Symbols in the bar
-  if (els.chars) mountCharInsert(els.chars, { getView: () => view });
   globalThis.addEventListener?.('beforeunload', onBeforeUnload);
   globalThis.addEventListener?.('pagehide', onPageHide);
 
@@ -686,6 +688,8 @@ export async function openLayoutEditor({ root, site, kind, name, fetch = globalT
       view?.destroy();
       view = null;
       palette.destroy();
+      chars.destroy();
+      charHost.remove();
       inspector?.destroy();
       headDialog.destroy();
       preview?.destroy();

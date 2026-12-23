@@ -157,3 +157,41 @@ describe('insertChar', async () => {
     assert.equal(view.dispatched, null);
   });
 });
+
+describe('mountCharInsert', async () => {
+  const { parseHTML } = await import('linkedom');
+  const { mountCharInsert } = await import('../../editor/assets/js/chars/char-insert.js');
+  const { charActions, setCharActions } = await import('../../editor/assets/js/chars/char-actions.js');
+  const host = () => parseHTML('<!doctype html><html><body><div></div></body></html>').document.querySelector('div');
+
+  it('with buttons, shows the Emoji and Symbol triggers', () => {
+    const box = host();
+    const handle = mountCharInsert(box, { getView: () => null });
+    assert.equal(box.querySelectorAll('.char-insert-btn').length, 2);
+    assert.equal(typeof handle.openEmoji, 'function');
+    assert.equal(typeof handle.openSymbols, 'function');
+    handle.destroy();
+  });
+
+  it('with buttons: false, renders no trigger buttons', () => {
+    const box = host();
+    const handle = mountCharInsert(box, { getView: () => null, buttons: false });
+    assert.equal(box.querySelectorAll('.char-insert-btn').length, 0);
+    // The picker's own trigger stays (VB anchors and returns focus to it), out of sight and out of tab order
+    const triggers = [...box.querySelectorAll('emoji-picker > button')];
+    assert.equal(triggers.length, 1);
+    assert.ok(triggers[0].classList.contains('char-insert-anchor'));
+    assert.equal(triggers[0].getAttribute('tabindex'), '-1');
+    assert.equal(triggers[0].textContent, '');
+    assert.equal([...box.children].filter((n) => n.tagName === 'BUTTON').length, 0);
+    handle.destroy();
+  });
+
+  it('registers itself for the menus, and unregisters on destroy', () => {
+    const handle = mountCharInsert(host(), { getView: () => null, buttons: false });
+    assert.equal(charActions(), handle);
+    handle.destroy();
+    assert.equal(charActions(), null);
+    setCharActions(null);
+  });
+});

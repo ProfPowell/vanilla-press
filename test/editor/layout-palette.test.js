@@ -246,3 +246,48 @@ describe('a child fills its parent\'s regions', () => {
     assert.deepEqual(fillEntries([{ name: 'aside' }], doc).map(e => e.id), ['fill-aside'], 'no head region, no Head fill');
   });
 });
+
+describe('layout palette: Emoji and Symbol', () => {
+  const hello = () => stateAt(baseTree([text('p', [{ text: 'Hello' }]), { type: 'content', attrs: [] }]), 'Hello');
+
+  it('offers Emoji… and Symbol… in text', () => {
+    const items = paletteItems(hello());
+    const emoji = items.find(e => e.id === 'emoji');
+    const symbol = items.find(e => e.id === 'symbol');
+    assert.equal(emoji?.label, 'Emoji…');
+    assert.equal(symbol?.label, 'Symbol…');
+  });
+
+  it('not with a block selected (no text place)', () => {
+    const got = ids(stateSelecting(baseTree([{ type: 'content', attrs: [] }]), 'include'));
+    assert.ok(!got.includes('emoji') && !got.includes('symbol'));
+  });
+
+  it('choosing one opens its picker and changes nothing in the doc', async () => {
+    const { parseHTML } = await import('linkedom');
+    const { setCharActions } = await import('../../editor/assets/js/chars/char-actions.js');
+    const { LayoutPalette } = await import('../../editor/assets/js/layout-editor/palette.js');
+    const win = parseHTML('<!doctype html><html><body></body></html>');
+    const saved = globalThis.document;
+    globalThis.document = win.document;
+    const opened = [];
+    setCharActions({ openEmoji: () => opened.push('emoji'), openSymbols: () => opened.push('symbol') });
+    try {
+      let state = hello();
+      const view = { get state() { return state; }, dispatch(tr) { state = state.apply(tr); }, focus() {} };
+      const palette = new LayoutPalette();
+      const before = state.doc;
+      for (const id of ['emoji', 'symbol']) {
+        palette.open(view);
+        palette.choose(palette.entries.find(e => e.id === id));
+        assert.equal(palette.visible, false);
+      }
+      assert.deepEqual(opened, ['emoji', 'symbol']);
+      assert.ok(state.doc.eq(before));
+      palette.destroy();
+    } finally {
+      setCharActions(null);
+      globalThis.document = saved;
+    }
+  });
+});

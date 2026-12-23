@@ -101,3 +101,17 @@ describe('normalizeLinkUrl', () => {
     }
   });
 });
+
+describe('format toolbar More entries', async () => {
+  const { toolbarMenuEntries } = await import('../../editor/assets/js/format-toolbar.js');
+  it('ends with Emoji… and Symbol…', () => {
+    const entries = toolbarMenuEntries(formatItems().more, []);
+    const tail = entries.slice(-2);
+    assert.deepEqual(tail.map((e) => e.id), ['emoji', 'symbol']);
+    assert.deepEqual(tail.map((e) => e.text), ['Emoji…', 'Symbol…']);
+  });
+  it('keeps the formatting entries before them', () => {
+    const ids = toolbarMenuEntries(formatItems().more, [{ tag: 'x-tag', label: 'Tag' }]).map((e) => e.id);
+    assert.deepEqual(ids, ['strikethrough', 'kbd', 'subscript', 'superscript', 'lift', 'wrap:x-tag', 'emoji', 'symbol']);
+  });
+});

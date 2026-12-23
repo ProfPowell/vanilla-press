@@ -7,6 +7,11 @@
  * with block types grouped by category. Filter by typing, keyboard
  * navigation, Enter selects.
  *
+ * An entry with `run(view)` instead of `create` inserts no block: the `/` is
+ * removed (the caret stays where it was typed) or, from a `+` handle, an
+ * empty paragraph goes after the block with the caret in it; then `run`
+ * (Emoji…, Symbol…: open the picker there).
+ *
  * @module editor/components/block-palette
  */
 
@@ -21,6 +26,7 @@ import { trackTarget, untrackTarget, insertAtTarget } from '../insert-target.js'
 import { focusFigureAlt } from '../blocks/figure-view.js';
 import { addSaveNote } from '../meta-state.js';
 import { api } from '../api-client.js';
+import { charActions } from '../chars/char-actions.js';
 
 /**
  * Palette entries: each has an id, label, description, icon, category,
@@ -168,6 +174,18 @@ const PALETTE_ENTRIES = [
     create: () => schema.nodes.embed.create({ url: '', type: 'video' }),
   },
 
+  // --- Insert: a character at the caret (chars/char-insert.js) ---
+  {
+    id: 'emoji', label: 'Emoji\u2026', description: 'Search and insert an emoji',
+    icon: '\ud83d\ude00', category: 'insert', chars: true,
+    run: () => charActions()?.openEmoji(),
+  },
+  {
+    id: 'symbol', label: 'Symbol\u2026', description: 'Typographic characters and invisible spaces',
+    icon: '\u03a9', category: 'insert', chars: true,
+    run: () => charActions()?.openSymbols(),
+  },
+
   // --- Code ---
   {
     id: 'code_block', label: 'Code block', description: 'Syntax-highlighted code',
@@ -188,6 +206,7 @@ const CATEGORY_LABELS = {
   prose: 'Prose',
   component: 'Components',
   media: 'Media',
+  insert: 'Insert',
   code: 'Code',
   pattern: 'Patterns',
 };
@@ -384,6 +403,7 @@ export class BlockPalette {
   insertBlock(entry) {
     if (!this.view || this.triggerPos == null) return;
     if (entry.pick) { this._pickAndInsert(entry); return; }
+    if (entry.run) { this._runAtCaret(entry); return; }
 
     if (this.insertAfter != null) {
       this._insertAfterBlock([entry.create()]);
@@ -402,6 +422,32 @@ export class BlockPalette {
     dispatch(tr.scrollIntoView());
     this.view.focus();
     this.close();
+  }
+
+  /**
+   * A `run` entry: take the `/` out of the doc (the filter was never typed
+   * in), keeping the caret there, or from a `+` handle put an empty
+   * paragraph after the block with the caret in it; then run the entry.
+   */
+  _runAtCaret(entry) {
+    const view = this.view;
+    const { state } = view;
+    let tr = null;
+    if (this.insertAfter != null) {
+      const at = this.insertAfter;
+      if (at <= state.doc.content.size) {
+        tr = state.tr.insert(at, schema.nodes.paragraph.create());
+        if (tr.docChanged) tr.setSelection(Selection.near(tr.doc.resolve(at + 1)));
+        else tr = null;
+      }
+    } else if (this.triggerPos != null && this.triggerPos < state.doc.content.size
+      && state.doc.textBetween(this.triggerPos, this.triggerPos + 1) === '/') {
+      tr = state.tr.delete(this.triggerPos, this.triggerPos + 1);
+    }
+    this.close();
+    if (tr) view.dispatch(tr.scrollIntoView());
+    view.focus();
+    entry.run(view);
   }
 
   /**
@@ -475,7 +521,9 @@ export class BlockPalette {
   }
 
   get _allEntries() {
-    const all = [...this._entries, ...this._componentEntries, ...this._patternEntries];
+    // Emoji and Symbol only once the page has mounted the pickers
+    const all = [...this._entries, ...this._componentEntries, ...this._patternEntries]
+      .filter((e) => !e.chars || charActions());
     return this.allow ? all.filter((e) => this.allow(e)) : all;
   }
 
@@ -528,12 +576,15 @@ export class BlockPalette {
         item.append(icon, textEl);
         item.addEventListener('mousedown', (e) => {
           e.preventDefault();
+          // A picker opens on the click, not before it: the click would close it
+          if (entry.run) return;
           if (entry.isPattern) {
             this.insertPattern(entry);
           } else {
             this.insertBlock(entry);
           }
         });
+        if (entry.run) item.addEventListener('click', () => this.insertBlock(entry));
         const idx = this.items.length;
         // mousemove, not mouseenter: a resting pointer that the menu opens or
         // scrolls under must not take the selection from the arrow keys.

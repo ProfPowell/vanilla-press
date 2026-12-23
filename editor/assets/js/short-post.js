@@ -13,8 +13,8 @@ import { SITE, displayMediaUrl } from './site-context.js';
 const LIMIT = 300;
 const DEBOUNCE_MS = 300;
 
-/** The insert-menu entries a short post may use (text is typed; images are inserted). */
-const ALLOWED_INSERTS = new Set(['figure']);
+/** The insert-menu entries a short post may use (text is typed; images are inserted; characters go in the text). */
+const ALLOWED_INSERTS = new Set(['figure', 'emoji', 'symbol']);
 
 /** @param {{ collection?: string }} [meta] */
 export const isShortPost = (meta) => meta?.collection === 'notes';

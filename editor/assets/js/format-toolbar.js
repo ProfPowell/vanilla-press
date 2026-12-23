@@ -1,8 +1,9 @@
 /**
  * The floating format toolbar: appears over a non-empty text selection
  * (never in the title) with Bold, Italic, Code, Highlight, Link and a More
- * menu. Alt+F10 moves focus into it; Escape returns to the editor with the
- * selection kept.
+ * menu (more formatting, then Emoji… and Symbol…, which open the pickers of
+ * chars/char-insert.js at the selection). Alt+F10 moves focus into it;
+ * Escape returns to the editor with the selection kept.
  *
  * @module editor/format-toolbar
  */
@@ -12,6 +13,7 @@ import { formatItems, wrapInComponent, linkHref, setLink, removeLink } from './m
 import { initialAttrs } from './component-model.js';
 import { normalizeLinkUrl } from './link-url.js';
 import { placePopover } from './popover-place.js';
+import { charActions, canInsertChar } from './chars/char-actions.js';
 
 export { normalizeLinkUrl };
 
@@ -59,6 +61,33 @@ const ICONS = {
   highlight: svg('<path d="m9 11-6 6v3h9l3-3"></path><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"></path>'),
   link: svg('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path>'),
 };
+
+/** The last two More entries: a character in place of the selection. */
+const CHAR_ENTRIES = [
+  { id: 'emoji', text: 'Emoji\u2026', title: 'Insert an emoji', open: 'openEmoji' },
+  { id: 'symbol', text: 'Symbol\u2026', title: 'Insert a symbol or invisible space', open: 'openSymbols' },
+].map(({ open, ...e }) => ({
+  ...e,
+  item: { command: (state) => canInsertChar(state) && !!charActions(), run: () => charActions()?.[open]() },
+}));
+
+/**
+ * The More menu's entries: the More items, with "Wrap in component" expanded
+ * to one per inline component, then Emoji… and Symbol….
+ * @param {Array} more - formatItems().more
+ * @param {Array} components - enabled inline component descriptors
+ * @returns {Array<{ id: string, text: string, title: string, item: Object }>}
+ */
+export function toolbarMenuEntries(more, components) {
+  const format = more.flatMap((item) => {
+    if (item.id !== 'wrap') return [{ id: item.id, text: item.label, title: item.title, item }];
+    return components.map((d) => ({
+      id: `wrap:${d.tag}`, text: `Wrap in ${d.label || d.tag}`, title: item.title,
+      item: { command: (state) => wrapInComponent({ tag: '', attrs: {} })(state) },
+    }));
+  });
+  return [...format, ...CHAR_ENTRIES];
+}
 
 let inlineComponents = [];
 let refreshMenu = null;
@@ -253,18 +282,14 @@ class FormatToolbarView {
       this.view.focus();
       return;
     }
+    // Emoji…, Symbol…: the picker takes focus, and gives it back to the editor
+    const char = CHAR_ENTRIES.find((e) => e.id === id);
+    if (char) { char.item.run(); return; }
     this.run(this.more.find((i) => i.id === id));
   }
 
-  /** Menu entries: the More items, with "Wrap in component" expanded to one per inline component. */
   menuEntries() {
-    return this.more.flatMap((item) => {
-      if (item.id !== 'wrap') return [{ id: item.id, text: item.label, title: item.title, item }];
-      return inlineComponents.map((d) => ({
-        id: `wrap:${d.tag}`, text: `Wrap in ${d.label || d.tag}`, title: item.title,
-        item: { command: (state) => wrapInComponent({ tag: '', attrs: {} })(state) },
-      }));
-    });
+    return toolbarMenuEntries(this.more, inlineComponents);
   }
 
   renderMenu() {

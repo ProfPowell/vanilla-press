@@ -37,8 +37,10 @@ describe('short post: no title field', () => {
     assert.equal(mod.isShortPost({ collection: 'posts' }), false);
   });
 
-  it('offers only the image in the insert menu', () => {
+  it('offers only the image, emoji and symbol in the insert menu', () => {
     assert.equal(mod.insertAllowed({ collection: 'notes' }, { id: 'figure' }), true);
+    assert.equal(mod.insertAllowed({ collection: 'notes' }, { id: 'emoji' }), true);
+    assert.equal(mod.insertAllowed({ collection: 'notes' }, { id: 'symbol' }), true);
     assert.equal(mod.insertAllowed({ collection: 'notes' }, { id: 'heading2' }), false);
     assert.equal(mod.insertAllowed({ collection: 'notes' }, { id: 'callout_note' }), false);
     assert.equal(mod.insertAllowed({ collection: 'posts' }, { id: 'heading2' }), true);

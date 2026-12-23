@@ -463,9 +463,11 @@ export function initEditor() {
     e.preventDefault();
     saveNow();
   });
-  // Emoji and Symbols in the top bar
-  const charSlot = document.querySelector('[data-char-insert]');
-  if (charSlot) mountCharInsert(charSlot, { getView: () => editorView });
+  // Emoji and Symbols: opened from the / menu and the format toolbar's More, at the caret
+  const charHost = document.createElement('div');
+  charHost.className = 'char-insert-host';
+  document.body.append(charHost);
+  mountCharInsert(charHost, { getView: () => editorView, buttons: false });
 
   // Trigger initial AST inspector update
   if (window.__onEditorUpdate) {

@@ -206,6 +206,31 @@ describe('save bar: result messages', () => {
   });
 });
 
+describe('save bar: a save and the notices', () => {
+  it('a real save clears only the live message (key), never an error or warn', () => {
+    // site-mode.js calls clearNotice(LIVE_NOTICE_KEY) on a real save of a published post
+    for (const tone of ['error', 'warn']) {
+      fresh().notify({ tone, text: 'Build failed' });
+      bar.clearNotice('live');
+      assert.equal(bar.hidden, false, tone);
+      assert.ok(bar.textContent.includes('Build failed'));
+    }
+    fresh().notify({ tone: 'done', text: 'Live', key: 'live' });
+    bar.clearNotice('live');
+    assert.equal(bar.hidden, true);
+  });
+
+  it('a log string renders in a <pre>, text kept as is', () => {
+    fresh().notify({ tone: 'error', text: 'Build failed', details: 'a\n  indented\nb' });
+    const pre = bar.querySelector('pre');
+    assert.equal(pre.textContent, 'a\n  indented\nb');
+    assert.equal(pre.hidden, true);
+    assert.equal(bar.querySelector('li'), null);
+    click('Details');
+    assert.equal(pre.hidden, false);
+  });
+});
+
 describe('editor header', () => {
   const html = readFileSync(new URL('../../editor/index.html', import.meta.url), 'utf8');
   it('has no action-state line or report block (results go to the strip)', () => {

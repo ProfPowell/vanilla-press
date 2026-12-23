@@ -393,6 +393,15 @@ save-bar .save-bar-text {
   font-weight: 500;
 }
 
+save-bar .save-bar-log {
+  max-height: 16rem;
+  overflow: auto;
+  margin: var(--size-xs, 0.5rem) 0 0;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-xs, 0.75rem);
+  white-space: pre-wrap;
+}
+
 save-bar .save-bar-differences {
   max-height: 16rem;
   overflow: auto;

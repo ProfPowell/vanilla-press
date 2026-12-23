@@ -35,7 +35,7 @@
 
 import {
   SITE, backupOutcome, publishFailure, keepPollingBackup, createLiveTracker,
-  primaryAction, backLink, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  primaryAction, backLink, moreMenuItems, confirmText, actionPendingText, publishFailureNotice, LIVE_NOTICE_KEY, afterAction, heldOnLoad, restrictedDoneText,
   withTakeOver, TAKE_OVER_DECLINED,
 } from './site-context.js';
 import { api } from './api-client.js';
@@ -253,6 +253,8 @@ function notify(tone, text, extra = {}) {
 
 /** Drop the strip's message (only the one with `key`, when given). */
 function clearNotice(key) {
+  // The backup error may return once its message is gone by any route but Dismiss
+  if (key === undefined || key === BACKUP_KEY) backup.noticed = '';
   strip()?.clearNotice(key);
 }
 
@@ -288,7 +290,7 @@ export function onSaveStatus(status, message) {
         // This edit is not live: a Live link (or a running live check) is out of date.
         setHeld(true);
         cancelLive();
-        clearNotice();
+        clearNotice(LIVE_NOTICE_KEY); // only the Live / outcome message; a problem stays until dismissed
       }
       els.status?.setSave('saved', savedNotices.join(' ') || undefined);
       if (SITE && realSave) watchBackup();
@@ -615,15 +617,8 @@ async function showPublishError(err, action, docId, savesAtAction) {
     await loadDocument(docId);
     document.querySelector('doc-browser')?.refresh();
   }
-  if (failure.log !== undefined) {
-    notify('error', action === 'update'
-      ? 'Build failed. Nothing was pushed, and the live site still has the previous version.'
-      : "Build failed. Nothing was pushed, and the post's status is unchanged.", { details: String(failure.log).split('\n') });
-  } else if (failure.files) {
-    notify('error', `${failure.message.replace(/\.$/, '')}. Conflicting files:`, { details: failure.files });
-  } else {
-    notify('error', failure.message);
-  }
+  const { tone, text, details } = publishFailureNotice(failure, action);
+  notify(tone, text, details ? { details } : {});
 }
 
 /**
@@ -635,7 +630,7 @@ async function showPublishError(err, action, docId, savesAtAction) {
 function watchLive(docId, url, action, note = '', cardNote = null) {
   const token = live.start(docId);
   const started = Date.now();
-  const finish = (tone, text, extra = {}) => notify(...withCards(tone, text, extra, cardNote));
+  const finish = (tone, text, extra = {}) => notify(...withCards(tone, text, { key: LIVE_NOTICE_KEY, ...extra }, cardNote));
   finish('info', `${actionPendingText(action)} Pushed to GitHub; waiting for the site to update`);
   const tick = async () => {
     liveTimer = null;

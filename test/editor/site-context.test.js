@@ -279,3 +279,25 @@ describe('take over (a page Vanilla Press did not make at the address)', () => {
     assert.equal(asked, false);
   });
 });
+
+describe('publishFailureNotice', () => {
+  it('a build failure is an error with the log (whole) in details', async () => {
+    const { publishFailure, publishFailureNotice } = await import('../../editor/assets/js/site-context.js');
+    const f = publishFailure(Object.assign(new Error('x'), { status: 422, data: { log: 'line1\n  line2' } }), 'publish');
+    const n = publishFailureNotice(f, 'publish');
+    assert.equal(n.tone, 'error');
+    assert.match(n.text, /^Build failed/);
+    assert.equal(n.details, 'line1\n  line2');
+    assert.match(publishFailureNotice(f, 'update').text, /previous version/);
+  });
+
+  it('conflicting files are a list; anything else is just the message', async () => {
+    const { publishFailure, publishFailureNotice } = await import('../../editor/assets/js/site-context.js');
+    const c = publishFailureNotice(publishFailure(Object.assign(new Error('x'), { status: 409, data: { error: 'Conflict.', files: ['a.md'] } }), 'update'), 'update');
+    assert.deepEqual(c.details, ['a.md']);
+    assert.match(c.text, /Conflicting files:$/);
+    const p = publishFailureNotice(publishFailure(new Error('boom'), 'publish'), 'publish');
+    assert.equal(p.text, 'boom');
+    assert.equal(p.details, undefined);
+  });
+});

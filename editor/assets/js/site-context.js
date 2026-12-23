@@ -253,6 +253,30 @@ export function publishFailure(err, action) {
   return { message: errorText, reload: false, poll: false };
 }
 
+/** Strip key of the live/outcome messages that a later save makes stale (and only those). */
+export const LIVE_NOTICE_KEY = 'live';
+
+/**
+ * The strip message for a failed publish/update/unpublish (see publishFailure).
+ * A build log goes in `details` as one string (shown in a <pre>).
+ * @param {{ message: string, log?: string, files?: string[] }} failure
+ * @param {'publish'|'update'|'unpublish'|'apply'} action
+ * @returns {{ tone: 'error', text: string, details?: string|string[] }}
+ */
+export function publishFailureNotice(failure, action) {
+  if (failure.log !== undefined) {
+    return {
+      tone: 'error',
+      text: action === 'update'
+        ? 'Build failed. Nothing was pushed, and the live site still has the previous version.'
+        : "Build failed. Nothing was pushed, and the post's status is unchanged.",
+      details: String(failure.log),
+    };
+  }
+  if (failure.files) return { tone: 'error', text: `${failure.message.replace(/\.$/, '')}. Conflicting files:`, details: failure.files };
+  return { tone: 'error', text: failure.message };
+}
+
 /**
  * What the save status says when a save failed: the server's validation
  * errors when it sent them (400), so the writer knows what to fix; else the

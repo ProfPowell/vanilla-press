@@ -12,7 +12,7 @@
  * `notify({ tone, text, details?, link? })` — one result message: tone is
  * 'done' (clears itself after 6000 ms), 'info', 'warn' or 'error' (these stay
  * until dismissed or replaced). A new notify replaces the last. `details` is a
- * list of lines in an expandable list; `link` is a URL shown after the text.
+ * list of lines (or a log string, shown in a <pre>), expandable; `link` is a URL shown after the text.
  * A save problem or restore offer wins: a notify during one waits (the latest
  * one) and shows when `clear()` ends the problem.
  * `clear()` ends the save problem or offer (a waiting notify then shows).
@@ -57,7 +57,7 @@ export class SaveBar extends HTMLElement {
 
   /**
    * A result message (Published, Preview failed, a build log).
-   * @param {{tone: 'done'|'info'|'warn'|'error', text: string, details?: string[], link?: string, key?: string}} spec
+   * @param {{tone: 'done'|'info'|'warn'|'error', text: string, details?: string[]|string, link?: string, key?: string}} spec
    *   `key` names the message so `clearNotice(key)` drops only that one.
    */
   notify({ tone, text, details = [], link, key }) {
@@ -148,7 +148,13 @@ export class SaveBar extends HTMLElement {
     }
     row.append(p);
     let list = null;
-    if (differences.length) {
+    if (typeof differences === 'string' && differences) {
+      // A log: monospace, indentation kept
+      list = document.createElement('pre');
+      list.className = 'save-bar-log';
+      list.hidden = true;
+      list.textContent = differences;
+    } else if (differences.length) {
       list = document.createElement('ul');
       list.className = 'save-bar-differences';
       list.hidden = true;

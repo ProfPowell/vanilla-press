@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { realpathSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { exampleRoots, skippedFiles, listExamples, readExample, addressToFile, ExampleError } from '../../src/app/examples.js';
@@ -40,8 +40,8 @@ describe('addressToFile', () => {
     put('legacy/php/hello.php');
     put('src/examples/a.txt');
     put('config/vp.json', JSON.stringify({ examples: [{ dir: 'legacy', at: '/' }, { dir: 'src/examples', at: '/examples/' }] }));
-    assert.equal(addressToFile(site, '/php/hello.php'), join(site, 'legacy/php/hello.php'));
-    assert.equal(addressToFile(site, '/examples/a.txt'), join(site, 'src/examples/a.txt'));
+    assert.equal(addressToFile(site, '/php/hello.php'), realpathSync(join(site, 'legacy/php/hello.php')));
+    assert.equal(addressToFile(site, '/examples/a.txt'), realpathSync(join(site, 'src/examples/a.txt')));
     assert.equal(addressToFile(site, '/missing.txt'), null);
   });
 });
@@ -158,5 +158,36 @@ describe('readExample', () => {
   it('400 for a directory', () => {
     put('ex/d/a.txt');
     assert.equal(status(() => readExample(site, '/ex/d')), 400);
+  });
+  it('404 for dot files, dot folders, node_modules and symlinks into them', () => {
+    put('ex/.hidden', 'x');
+    put('ex/.git/config', 'x');
+    put('ex/node_modules/m.js', 'x');
+    put('ex/.priv/s.txt', 'x');
+    symlinkSync(join(site, 'ex/.priv'), join(site, 'ex/pub'));
+    for (const a of ['/ex/.hidden', '/ex/.git/config', '/ex/node_modules/m.js', '/ex/pub/s.txt']) {
+      assert.equal(status(() => readExample(site, a)), 404, a);
+      assert.equal(addressToFile(site, a), null, a);
+    }
+  });
+  it('404 for a skipped converted page', () => {
+    put('config/site-tree.js', "topic('a', 'A', 'a-overview.html')");
+    put('content/pages/a-overview.json', '{}');
+    put('config/vp.json', JSON.stringify({ examples: [{ dir: 'legacy', at: '/' }] }));
+    put('legacy/a-overview.html', 'old');
+    assert.equal(status(() => readExample(site, '/a-overview.html')), 404);
+    assert.equal(addressToFile(site, '/a-overview.html'), null);
+  });
+  it('addressToFile refuses a symlink that escapes the root', () => {
+    put('outside.txt', 'secret');
+    put('ex/ok.txt');
+    symlinkSync(join(site, 'outside.txt'), join(site, 'ex/link.txt'));
+    assert.equal(addressToFile(site, '/ex/link.txt'), null);
+    assert.ok(addressToFile(site, '/ex/ok.txt'));
+  });
+  it('lists a symlink loop once', () => {
+    put('ex/a.txt');
+    symlinkSync(join(site, 'ex'), join(site, 'ex/loop'));
+    assert.deepEqual(listExamples(site).files.map((f) => f.address), ['/ex/a.txt']);
   });
 });

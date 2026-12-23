@@ -120,7 +120,9 @@ export function listExamples(siteDir, { cap = LIST_CAP } = {}) {
   for (const root of roots) {
     let rootReal;
     try { rootReal = realpathSync(root.abs); } catch { continue; }
+    const visited = new Set();
     const walk = (dir, rel) => {
+      try { const real = realpathSync(dir); if (visited.has(real)) return; visited.add(real); } catch { return; }
       let entries;
       try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -181,20 +183,36 @@ const candidates = (siteDir, address) => {
 };
 
 /**
- * The file an address names, or null when none exists (or the address leaves the roots).
+ * The real path of the file an address names, or null when there is none to give:
+ * missing, hidden (dot file or folder, node_modules, by name or through a symlink)
+ * or skipped. Throws ExampleError 400 for an address that leaves the roots.
+ */
+function locate(siteDir, address, skip) {
+  const cands = candidates(siteDir, address);
+  if (!cands.length) throw new ExampleError(400, 'That address is outside the example folders');
+  for (const { root, rel } of cands) {
+    if (rel.some(skipDir)) continue;
+    const abs = join(root.abs, ...rel);
+    if (!within(root.abs, abs)) throw new ExampleError(400, 'That path is not allowed');
+    let real, rootReal;
+    try { real = realpathSync(abs); rootReal = realpathSync(root.abs); } catch { continue; }
+    if (!within(rootReal, real)) throw new ExampleError(400, 'That path is outside the example folder');
+    if (relative(rootReal, real).split(sep).some(skipDir)) continue;
+    if (skip.has(relative(siteDir, abs).split(sep).join('/'))) continue;
+    return real;
+  }
+  return null;
+}
+
+/**
+ * The file an address names, or null when none exists, it is hidden or skipped, or
+ * it leaves the roots.
  * @param {string} siteDir
  * @param {string} address
- * @returns {string|null} absolute path
+ * @returns {string|null} absolute (real) path
  */
 export function addressToFile(siteDir, address) {
-  try {
-    for (const { root, rel } of candidates(siteDir, address)) {
-      const abs = join(root.abs, ...rel);
-      if (!within(root.abs, abs)) continue;
-      if (existsSync(abs)) return abs;
-    }
-  } catch { /* a bad address names no file */ }
-  return null;
+  try { return locate(siteDir, address, skippedFiles(siteDir)); } catch { return null; }
 }
 
 /**
@@ -202,24 +220,19 @@ export function addressToFile(siteDir, address) {
  * @param {string} siteDir
  * @param {string} address
  * @returns {{ address: string, text: string, size: number, mtime: string }}
- * @throws {ExampleError} 404 missing; 400 outside the roots, `..`, binary, too large
+ * @throws {ExampleError} 404 missing, hidden or skipped; 400 outside the roots, `..`, binary, too large
  */
 export function readExample(siteDir, address) {
-  const cands = candidates(siteDir, address);
-  if (!cands.length) throw new ExampleError(400, 'That address is outside the example folders');
-  const skip = skippedFiles(siteDir);
-  for (const { root, rel } of cands) {
-    const abs = join(root.abs, ...rel);
-    if (!within(root.abs, abs)) throw new ExampleError(400, 'That path is not allowed');
-    let real;
-    try { real = realpathSync(abs); } catch { continue; }
-    if (!within(realpathSync(root.abs), real)) throw new ExampleError(400, 'That path is outside the example folder');
-    if (skip.has(relative(siteDir, abs).split(sep).join('/'))) continue;
+  const real = locate(siteDir, address, skippedFiles(siteDir));
+  if (!real) throw new ExampleError(404, `File not found: ${address}`);
+  try {
     const st = statSync(real);
     if (!st.isFile()) throw new ExampleError(400, 'That is not a file');
     if (st.size > MAX_BYTES) throw new ExampleError(400, 'That file is larger than 1 MB');
     if (!looksText(real)) throw new ExampleError(400, 'That file is not text');
     return { address, text: readFileSync(real, 'utf8'), size: st.size, mtime: st.mtime.toISOString() };
+  } catch (err) {
+    if (err instanceof ExampleError) throw err;
+    throw new ExampleError(404, `File not found: ${address}`);
   }
-  throw new ExampleError(404, `File not found: ${address}`);
 }

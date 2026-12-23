@@ -47,3 +47,25 @@ describe('short-post composer css', () => {
     assert.match(rule[2], /box-sizing:\s*border-box/);
   });
 });
+
+describe('status bar css', () => {
+  const sb = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'editor', 'assets', 'css', '_status-bar.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (selector) => [...sb.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) => m[1].split(',').map((s) => s.trim()).includes(selector))?.[2] ?? null;
+  it('is fixed to the bottom of the window, and the body keeps room for it', () => {
+    assert.match(rule('status-bar'), /position:\s*fixed/);
+    assert.match(rule('status-bar'), /inset-block-end:\s*0/);
+    assert.match(rule('body:has(status-bar)'), /padding-block-end:\s*var\(--status-bar-h\)/);
+  });
+  it('a hidden item is display: none !important', () => {
+    assert.match(rule('status-bar [hidden]'), /display:\s*none\s*!important/);
+  });
+  it('muted by default; red only for .error', () => {
+    assert.match(rule('status-bar'), /color:\s*var\(--color-text-muted\)/);
+    assert.match(rule('status-bar .error'), /color:\s*var\(--color-error-text\)/);
+  });
+  it('is imported by editor.css', () => {
+    const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'editor', 'assets', 'css', 'editor.css'), 'utf8');
+    assert.match(main, /@import "\.\/_status-bar\.css" layer\(editor\);/);
+  });
+});

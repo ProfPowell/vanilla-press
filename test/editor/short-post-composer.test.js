@@ -178,7 +178,7 @@ describe('short post: the button', () => {
     assert.equal(mod.publishLabel({ ...note, access: 'friends' }, true, true), 'Publish and post to Bluesky');
   });
 
-  it('the preview answer says whether the post is shareable, and warnings are handed on', async () => {
+  it('the preview answer says whether the post is shareable; warnings and posts (with counts) are handed on', async () => {
     const seen = [];
     const composer = mod.createComposer({
       api: { previewShares: async () => ({ posts: [{ text: 'a', count: 1, images: [], card: null }], warnings: ['Careful'], shareable: false }) },
@@ -188,7 +188,7 @@ describe('short post: the button', () => {
     });
     composer.schedule();
     await wait(30);
-    assert.deepEqual(seen, [{ shareable: false, warnings: ['Careful'] }]);
+    assert.deepEqual(seen, [{ shareable: false, warnings: ['Careful'], posts: [{ text: 'a', count: 1, images: [], card: null }] }]);
   });
 });
 

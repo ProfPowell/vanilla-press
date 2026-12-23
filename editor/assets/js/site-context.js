@@ -69,37 +69,6 @@ export function backupOutcome(status, savedAt) {
 }
 
 /**
- * The save slot's text once a save is done. `held`: this published post has
- * saved edits that are not live yet (they go live on Update). `notices`: what
- * the last save changed (component attributes it removed), shown after the state.
- * @param {'saved'|'backed-up'} outcome
- * @param {{ published: boolean, held: boolean, notices?: string[] }} post
- * @returns {string}
- */
-export function saveStateText(outcome, { published, held, notices = [] }) {
-  const base = outcome === 'backed-up' ? 'Backed up' : 'Saved';
-  const text = published && held ? `${base} · not live yet` : base;
-  return notices.length ? `${text} · ${notices.join(' ')}` : text;
-}
-
-/**
- * The pill by the site name: the save state, in the warning tone exactly
- * when this published post has saved edits that are not live yet.
- * @param {'saved'|'backed-up'} outcome
- * @param {{ status?: string }} meta
- * @param {boolean} held - the post has saved edits that are not live
- * @param {string[]} [notices] - what the last save changed, shown after the state
- * @returns {{ text: string, tone: 'warn'|'plain' }}
- */
-export function savePill(outcome, meta, held, notices = []) {
-  const published = meta?.status === 'published';
-  return {
-    text: saveStateText(outcome, { published, held, notices }),
-    tone: published && held ? 'warn' : 'plain',
-  };
-}
-
-/**
  * The header's one primary button: Publish for a draft, Update for a published post.
  * @param {{ status?: string }} meta
  * @returns {{ text: 'Publish'|'Update', action: 'publish'|'update' }}

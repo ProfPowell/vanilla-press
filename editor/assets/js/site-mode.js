@@ -2,8 +2,7 @@
  * The editor's top bar and layout: the app's editor
  * (`/editor/?site=<id>#doc-<docId>`, "site mode") and `vp serve`.
  *
- * - The top bar shows `← Posts` and the site name (site mode only), the
- *   save pill, Preview, the Post settings toggle, the "⋯" menu (Export JSON,
+ * - The top bar shows `← Posts` and the site name (site mode only), Preview, the Post settings toggle, the "⋯" menu (Export JSON,
  *   block tree, View live page, Delete, and in site mode Unpublish) and the
  *   primary button (Publish for a draft, Update for a published post).
  *   Unpublish and Delete ask first, in a `<confirm-panel>`.
@@ -12,10 +11,13 @@
  *   toggle with a dot (`data-attention`) instead of opening it; a save
  *   conflict opens it (not remembered). "Show block tree" swaps its contents
  *   for the block tree.
- * - Save states (site mode): `Saving…`, `Saved`, then `Backed up` once the
- *   backup has pushed (GET /status). A backup never changes the live site:
- *   after a save of a published post the pill says `Saved · not live yet`
- *   (warning tone), and any `Live` link is cleared, until Update.
+ * - The status bar (`<status-bar>`, at the bottom) shows the save state
+ *   (`Saving…`, `Saved`, `Unsaved`, errors in red) and, in site mode, GitHub:
+ *   `GitHub: connected` once the backup has pushed (GET /status), `not
+ *   connected` (grey), `not pushed` (red: a publish committed but not pushed)
+ *   or `Saved, but not backed up: <error>` (red). A backup never changes the
+ *   live site: after a save of a published post any `Live` link is cleared
+ *   until Update (the status bar's live item comes from the document, editor.js).
  * - Publish / Update first list any image with no alt text in a
  *   `<confirm-panel>` (both modes); then they save, POST publish / update
  *   (build, commit, push) and poll the live check until the page is up.
@@ -33,7 +35,7 @@
 
 import {
   SITE, backupOutcome, publishFailure, keepPollingBackup, createLiveTracker,
-  savePill, primaryAction, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  primaryAction, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
   withTakeOver, TAKE_OVER_DECLINED,
 } from './site-context.js';
 import { api } from './api-client.js';
@@ -71,8 +73,6 @@ function setHeld(value) {
   held = value;
   document.querySelector('meta-panel')?.setLiveOutOfDate?.(value);
 }
-/** What the save slot shows once saved: 'saved' or 'backed-up' (null: something else). */
-let savedShown = null;
 /** What the last save changed (its `notices`), shown with the saved state until the next save. */
 let savedNotices = [];
 /** Real saves so far: a save during an action means the action did not carry the newest edit. */
@@ -104,7 +104,6 @@ export function initSiteMode() {
     back: header.querySelector('[data-back-to-posts]'),
     rule: header.querySelector('[data-site-name-rule]'),
     siteName: header.querySelector('[data-site-name]'),
-    saveState: header.querySelector('[data-save-state]'),
     actionState: header.querySelector('[data-action-state]'),
     settings: header.querySelector('[data-settings-toggle]'),
     preview: header.querySelector('[data-site-preview]'),
@@ -113,6 +112,7 @@ export function initSiteMode() {
     confirm: shell.querySelector('[data-confirm]'),
     report: header.querySelector('[data-action-report]'),
     reportBody: header.querySelector('[data-action-report-body]'),
+    status: shell.querySelector('status-bar'),
   };
 
   shell.classList.add('has-header');
@@ -122,6 +122,7 @@ export function initSiteMode() {
     els.back.href = `/app/site.html?site=${encodeURIComponent(SITE)}`;
     siteInfoLoaded = loadSiteInfo();
     loadThemeData();
+    loadGitHubState();
   } else {
     // vp serve: no site to go back to or name
     els.back.hidden = true;
@@ -233,10 +234,10 @@ function updateAttention() {
 
 // --- Header text ---
 
-/** Set the save pill or the action slot (Publish, Preview) to `text`; kind: '' | 'done' | 'warn' | 'error'. */
+/** Set the action slot (Publish, Preview) to `text`; kind: '' | 'done' | 'warn' | 'error'. */
 function show(el, text, kind = '') {
   el.textContent = text;
-  el.className = [el === els.saveState ? 'save-pill' : 'action-state', kind].filter(Boolean).join(' ');
+  el.className = ['action-state', kind].filter(Boolean).join(' ');
 }
 
 /** Show `text` in a header slot with a link to `url`. */
@@ -300,11 +301,9 @@ export function onSaveStatus(status, message) {
   if (!els) return;
   const realSave = status === 'saved' && lastStatus === 'saving';
   lastStatus = status;
-  if (status !== 'saved') savedShown = null;
   switch (status) {
     case 'saving':
-      els.saveState.title = '';
-      show(els.saveState, 'Saving…');
+      els.status?.setSave('saving');
       break;
     case 'saved':
       // A save's notices (message) stay with its saved state; any other 'saved' (a load) clears them
@@ -317,29 +316,39 @@ export function onSaveStatus(status, message) {
         els.actionState.title = '';
         show(els.actionState, '');
       }
-      showSaved('saved');
+      els.status?.setSave('saved', savedNotices.join(' ') || undefined);
       if (SITE && realSave) watchBackup();
       break;
-    case 'unsaved': show(els.saveState, 'Unsaved'); break;
+    case 'unsaved': els.status?.setSave('unsaved'); break;
     case 'conflict':
-      show(els.saveState, 'Changed on disk: see Settings', 'error');
+      els.status?.setSave('conflict');
       setSettingsHidden(false, false); // the conflict notice lives in the settings panel
       shell.inspectorOpen = false; // with the settings, not the block tree
       break;
-    default: show(els.saveState, message || 'Not saved', 'error');
+    default: els.status?.setSave('error', message || 'Not saved');
   }
 }
 
-/** Show `Saved` / `Backed up` (with `· not live yet`, in the warning tone, for a published post's held edits). */
-function showSaved(outcome) {
-  savedShown = outcome;
-  const meta = getCurrentMeta();
-  const pill = savePill(outcome, meta, held, savedNotices);
-  show(els.saveState, pill.text, pill.tone === 'warn' ? 'warn' : '');
-  els.saveState.title = [
-    pill.tone === 'warn' ? 'Backed up to GitHub; click Update to put these edits on the live site' : '',
-    ...savedNotices,
-  ].filter(Boolean).join('\n');
+/** A publish was committed here but not pushed: GitHub stays `not pushed` until a push goes through. */
+let notPushed = false;
+
+/** The status bar's GitHub item; a backup that pushed clears `not pushed`, nothing else does. */
+function setGitHub(state, message) {
+  if (state === 'not-pushed') notPushed = true;
+  else if (state === 'connected') notPushed = false;
+  else if (notPushed && state === 'not-connected') state = 'not-pushed';
+  els.status?.setGitHub(state, message);
+}
+
+/** Site mode: the status bar's GitHub item as the app stands now (GET /status, once). */
+async function loadGitHubState() {
+  let status;
+  try { status = await api.getStatus(); } catch { return; }
+  if (notPushed) return; // a publish while this loaded knows better
+  const outcome = backupOutcome(status, 0);
+  if (outcome === 'not-connected') setGitHub('not-connected');
+  else if (outcome === 'error') setGitHub('error', status.error);
+  else setGitHub('connected');
 }
 
 /** Poll GET /status until the save at `now` is backed up (or we know it won't be). */
@@ -356,10 +365,10 @@ function watchBackup() {
     }
     if (lastStatus !== 'saved') return; // typing again, or an error: the next save polls again
     const outcome = status ? backupOutcome(status, backup.savedAt) : 'waiting';
-    if (outcome === 'backed-up') return showSaved('backed-up');
-    if (outcome === 'not-connected') return show(els.saveState, 'Not connected to GitHub');
+    if (outcome === 'backed-up') return setGitHub('connected');
+    if (outcome === 'not-connected') return setGitHub('not-connected');
     // An error may be from an earlier push: show it, but keep waiting for a newer push.
-    if (outcome === 'error') show(els.saveState, `Saved, but not backed up: ${status.error}`, 'error');
+    if (outcome === 'error') setGitHub('error', status.error);
     if (keepPollingBackup(outcome) && Date.now() - backup.savedAt < BACKUP_POLL_FOR_MS) {
       backup.timer = setTimeout(tick, BACKUP_POLL_MS);
     }
@@ -393,9 +402,8 @@ export function onMetaUpdate(meta) {
     liveTimer = null;
     blueskyKnown = null; // Services may have changed since the last post
     setHeld(false);
-    for (const el of [els.actionState, els.saveState]) el.title = '';
+    els.actionState.title = '';
     show(els.actionState, '');
-    if (savedShown) showSaved(savedShown);
     if (SITE) loadHeld(getCurrentDocId());
   }
   els.primary.textContent = primaryLabel(meta);
@@ -475,13 +483,11 @@ async function loadHeld(docId) {
   try { state = await api.getDocumentState(docId); } catch { return; }
   if (getCurrentDocId() !== docId || !heldOnLoad(getCurrentMeta(), state)) return;
   setHeld(true);
-  if (lastStatus === 'saved') showSaved(savedShown || 'saved');
 }
 
-/** The open post's edits are on the live site now (or committed for it): drop `· not live yet`. */
+/** The open post's edits are on the live site now (or committed for it). */
 function editsApplied() {
   setHeld(false);
-  if (savedShown && lastStatus === 'saved') showSaved(savedShown);
 }
 
 /**
@@ -559,7 +565,11 @@ async function runAction(action, { deleteBluesky } = {}) {
       showReport(note.message, { files: note.items });
     }
 
-    if (result.status === 'saved') return show(els.actionState, 'Saved (not connected to GitHub)');
+    if (result.status === 'saved') {
+      // Committed on this computer, not pushed: red until a later push (the next backup) goes through
+      setGitHub('not-pushed');
+      return show(els.actionState, 'Saved (not connected to GitHub)');
+    }
     if (action === 'unpublish') return show(els.actionState, result.blueskyNotDeleted ? NOT_DELETED_LINE : 'Unpublished', 'done');
     if (action === 'update' && result.blueskyNotDeleted) return show(els.actionState, NOT_DELETED_UPDATE_LINE, 'done');
     // A friends or private post is not on the public URL: there is nothing to poll.
@@ -593,6 +603,7 @@ async function runAction(action, { deleteBluesky } = {}) {
 async function showPublishError(err, action, docId, savesAtAction) {
   const failure = publishFailure(err, action);
   if (failure.reload) {
+    setGitHub('not-pushed'); // applied on this computer, but the push failed
     if (afterAction(savesAtAction, saveCount).clearHeld) editsApplied();
     await loadDocument(docId);
     document.querySelector('doc-browser')?.refresh();

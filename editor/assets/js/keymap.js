@@ -13,6 +13,7 @@ import { schema } from './schema.js';
 import { goToNextCell } from 'prosemirror-tables';
 import { moveBlock, movableBlockAt } from './block-handles.js';
 import { navDown, navUp, navRight, navLeft, enterAfterMedia } from './block-nav.js';
+import { saveNowKeys } from './save-now.js';
 
 /**
  * Set heading at given level, or toggle back to paragraph if already at that level.
@@ -121,8 +122,11 @@ const keys = {
   'Mod-Enter': exitCode,
 };
 
-export function buildKeymap() {
-  return keymap(keys);
+/**
+ * @param {{ saveNow?: () => unknown }} [options] - saveNow: Mod-s (⌘S / Ctrl+S) saves now, not the browser's Save Page
+ */
+export function buildKeymap({ saveNow } = {}) {
+  return keymap(saveNow ? { ...keys, ...saveNowKeys(saveNow) } : keys);
 }
 
 export function buildBaseKeymap() {

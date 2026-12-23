@@ -48,7 +48,6 @@
     </a>
     <span class="header-rule" data-site-name-rule aria-hidden="true"></span>
     <p class="site-name" data-site-name></p>
-    <p class="save-pill" data-save-state role="status" aria-live="polite"></p>
     <p class="page-theme-chip" data-page-theme-chip hidden><span class="page-theme-dot" data-page-theme-dot aria-hidden="true"></span><span data-page-theme-name></span></p>
     <div class="spacer"></div>
     <div class="header-actions">
@@ -97,6 +96,8 @@
     <ast-inspector hidden></ast-inspector>
   </aside>
   <confirm-panel data-confirm></confirm-panel>
+  <!-- One quiet line: save state, GitHub and live state (the app only), counts (status-bar.js) -->
+  <status-bar></status-bar>
 </editor-shell>
 
 <script type="module" src="assets/js/editor.js"></script>

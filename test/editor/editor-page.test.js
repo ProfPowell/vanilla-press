@@ -13,3 +13,12 @@ describe('editor page', () => {
     assert.match(html, /<div class="editor-content"[^>]*\sdata-vb-no-track[\s>=]/);
   });
 });
+
+describe('editor page: status bar', () => {
+  it('<status-bar> is the last child of <editor-shell>', () => {
+    assert.match(html, /<status-bar><\/status-bar>\s*<\/editor-shell>/);
+  });
+  it('the save state left the header', () => {
+    assert.doesNotMatch(html, /data-save-state/);
+  });
+});

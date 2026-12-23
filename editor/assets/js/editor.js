@@ -25,7 +25,8 @@ import { blockHandlesPlugin } from './block-handles.js';
 import { toBlockAst, toRegionsAst, fromBlockAst } from './ast.js';
 import { regionPlan, storedRegionPlan, regionGuard, applyRegionPlan, REGIONS_META, selectRegionOrBody } from './regions.js';
 import { collectionOutput } from '../../../src/sync/paths.js';
-import { shouldPreviewShort } from './doc-stats.js';
+import { shouldPreviewShort, docStats, textStats } from './doc-stats.js';
+import { isSaveKey } from './save-now.js';
 import { isShortPost, titleAttrs, insertAllowed, createComposer, setShareable } from './short-post.js';
 import { shortPostGuard } from './short-post-guard.js';
 import { titleOf, titleKeymap, titlePastePlugin, metaLineText } from './title.js';
@@ -58,6 +59,7 @@ import './components/component-settings.js';
 import './components/more-menu.js';
 import './components/confirm-panel.js';
 import './components/save-bar.js';
+import './components/status-bar.js';
 import { initPatterns } from './patterns.js';
 import { enabledDescriptors, unrepresentable, withoutDropped } from './component-model.js';
 import { initSiteMode } from './site-mode.js';
@@ -175,6 +177,47 @@ function showShortWarnings(warnings) {
 
 /** The panel under a short post's text: the Bluesky posts it will become. Made with the editor. */
 let shortComposer = null;
+
+// --- Status bar: counts and live state ---
+
+const COUNTS_MS = 300;
+let countsTimer = null;
+/** The open note's Bluesky count (its longest post's, from the composer's last answer); null until one comes. */
+let blueskyCount = null;
+/** The open document's live state from the server (GET / PUT / POST `live`). */
+let currentLive = 'draft';
+
+const statusBar = () => document.querySelector('status-bar');
+
+/** Recount at most every 300 ms (the count runs when the wait ends, so it is never stale). */
+function scheduleCounts() {
+  if (countsTimer) return;
+  countsTimer = setTimeout(() => { countsTimer = null; showCounts(); }, COUNTS_MS);
+}
+
+/** The status bar's counts: the document (title and body, regions included) and any selection. */
+function showCounts() {
+  const bar = statusBar();
+  if (!editorView || !bar?.setCounts) return;
+  const { doc, selection } = editorView.state;
+  const short = isShortPost(getCurrentMeta());
+  const stats = docStats({ title: short ? '' : titleOf(doc), blocks: allBlocks(toBlockAst(doc), toRegionsAst(doc)) });
+  const picked = selection.empty ? null : textStats(doc.textBetween(selection.from, selection.to, '\n', ''));
+  bar.setCounts({
+    ...stats,
+    selection: picked?.characters ? picked : null,
+    ...(short ? { bluesky: blueskyCount } : {}),
+  });
+}
+
+/**
+ * The status bar's live item: the open document's state (the app only; `vp serve` has none).
+ * @param {'draft'|'live'|'live-changed'|undefined} [live] - the server's answer (undefined: keep the last)
+ */
+function showLive(live) {
+  if (live) currentLive = live;
+  statusBar()?.setLive?.(SITE ? currentLive : null, getCurrentMeta().access);
+}
 
 /**
  * Show or hide the short-post composer for the open post, and refresh its preview.
@@ -329,7 +372,7 @@ export function initEditor() {
       }),
       titlePastePlugin(),
       createTitleDecorationsPlugin(),
-      buildKeymap(),
+      buildKeymap({ saveNow }),
       buildBaseKeymap(),
       dropCursor(),
       gapCursor(),
@@ -368,6 +411,7 @@ export function initEditor() {
     scrollThreshold: { top: 80, bottom: 120, left: 0, right: 0 },
     dispatchTransaction(transaction) {
       const oldDoc = editorView.state.doc;
+      const oldSelection = editorView.state.selection;
       const newState = editorView.state.apply(transaction);
       editorView.updateState(newState);
 
@@ -379,6 +423,7 @@ export function initEditor() {
         window.__onEditorUpdate(newState);
       }
       if (transaction.docChanged && shouldPreviewShort(getCurrentMeta())) shortComposer?.schedule();
+      if (transaction.docChanged || !oldSelection.eq(newState.selection)) scheduleCounts();
 
       // A save's own clean-up (attributes the server removed) is already saved
       // (The trailing paragraph after a last image, block-nav.js, is appended
@@ -401,7 +446,10 @@ export function initEditor() {
   shortComposer = createComposer({
     api,
     getDoc: () => ({ id: getCurrentDocId(), blocks: toBlockAst(editorView.state.doc), access: getCurrentMeta().access }),
-    onAnswer: ({ shareable, warnings }) => {
+    onAnswer: ({ shareable, warnings, posts = [] }) => {
+      // The status bar's Bluesky count: the longest post's (the one that would go over 300 first)
+      blueskyCount = posts.reduce((most, p) => Math.max(most, Number(p.count) || 0), 0);
+      showCounts();
       showShortWarnings(warnings);
       setShareable(shareable);
       document.dispatchEvent(new CustomEvent('vp-shareable'));
@@ -415,6 +463,14 @@ export function initEditor() {
   initPatterns();
   loadComponents();
   initSiteMode();
+  showLive();
+  showCounts();
+  // ⌘S / Ctrl+S outside the writing area (the editor keymap takes it inside, and stops it there)
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || !isSaveKey(e)) return;
+    e.preventDefault();
+    saveNow();
+  });
   // Emoji and Symbols in the top bar
   const charSlot = document.querySelector('[data-char-insert]');
   if (charSlot) mountCharInsert(charSlot, { getView: () => editorView });
@@ -563,6 +619,7 @@ export function setEditorDoc(doc) {
   // line below a last image to click into. This transaction changes nothing
   // itself, so the post still opens as "Saved".
   editorView.dispatch(editorView.state.tr.setMeta('addToHistory', false));
+  showCounts();
 }
 
 export function getEditorDoc() {
@@ -589,6 +646,7 @@ export async function loadDocument(id) {
 
     setCurrentDocId(doc.id);
     shortComposer?.clear(); // an answer for the note that was open must not show here
+    blueskyCount = null;
     showShortWarnings([]);
     setShareable(undefined);
     clearSaveNotes(); // notes belong to the post they were made in
@@ -618,6 +676,7 @@ export async function loadDocument(id) {
       window.__onMetaUpdate(getCurrentMeta());
     }
     syncShortPost({ focus: true });
+    showLive(doc.live || 'draft');
 
     if (saveHold) {
       setSaveStatus('error', saveHold);
@@ -630,7 +689,7 @@ export async function loadDocument(id) {
     return true;
   } catch (err) {
     console.error('Error loading document:', err);
-    // The header's save pill (a status region) shows it in the app and in vp serve alike
+    // The status bar's save item (a status region) shows it in the app and in vp serve alike
     setSaveStatus('error', `Couldn't open the post: ${err.message}`);
     return false;
   }
@@ -726,6 +785,7 @@ export async function saveDocument({ askAgain = false } = {}) {
     const { saved } = out;
     postDrafts?.saveConfirmed(token, { docId, updated: saved?.meta?.updated ?? null, meta: saved?.meta ?? meta, blocks, regions })?.then(versionsChanged);
     applyDropped(saved?.dropped);
+    showLive(saved?.live);
     setSaveStatus('saved', noticesMessage(saved));
     postDrafts?.saveSucceeded();
     return true;
@@ -784,6 +844,7 @@ function createFromEditor() {
       window.location.hash = `doc-${doc.id}`;
       postDrafts?.saveConfirmed(token, { docId: doc.id, updated: doc.meta?.updated ?? null, meta: doc.meta ?? meta, blocks, regions })?.then(versionsChanged);
       applyDropped(doc.dropped);
+      showLive(doc.live || 'draft');
       setSaveStatus('saved', noticesMessage(doc));
       postDrafts?.saveSucceeded();
       document.querySelector('doc-browser')?.refresh();
@@ -905,6 +966,8 @@ function clearIfCurrent(id) {
     postDrafts?.openNew({ offerPending: false });
     syncRegions();
     window.location.hash = '';
+    blueskyCount = null;
+    showLive('draft');
 
     if (window.__onMetaUpdate) {
       window.__onMetaUpdate(getCurrentMeta());
@@ -1008,6 +1071,17 @@ async function restoreLocalCopy(record) {
 function debouncedSave() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(saveDocument, 500);
+}
+
+/**
+ * ⌘S / Ctrl+S: run the waiting auto-save now. With nothing waiting and the
+ * post saved there is nothing to send (and the blank new page is not created).
+ */
+function saveNow() {
+  if (!saveTimer && saveStatus === 'saved') return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  saveDocument();
 }
 
 // --- Save status ---

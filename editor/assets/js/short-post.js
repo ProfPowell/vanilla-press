@@ -72,7 +72,7 @@ function el(tag, attrs = {}, text) {
  * @param {Object} options
  * @param {{ previewShares: (id: string, body: Object) => Promise<{ posts: Object[], warnings?: string[] }> }} options.api
  * @param {() => { id: string, blocks: Object[], access?: string }|null} options.getDoc - the open post, with the blocks on screen
- * @param {(answer: { shareable: boolean|undefined, warnings: string[] }) => void} [options.onAnswer] - each preview's outcome
+ * @param {(answer: { shareable: boolean|undefined, warnings: string[], posts: Object[] }) => void} [options.onAnswer] - each preview's outcome (posts: each with its `count`)
  * @param {number} [options.delayMs] - quiet time before a preview is asked for
  * @param {string|null} [options.site] - the site being edited (its media are served under `/sites/<id>/media/`)
  * @returns {{ el: HTMLElement, schedule: () => void, refresh: () => Promise<void>, clear: () => void }}
@@ -117,7 +117,7 @@ export function createComposer({ api, getDoc, onAnswer, delayMs = DEBOUNCE_MS, s
     }
     if (mine !== latest) return;
     show(answer.posts || [], answer.warnings || []);
-    onAnswer?.({ shareable: answer.shareable, warnings: answer.warnings || [] });
+    onAnswer?.({ shareable: answer.shareable, warnings: answer.warnings || [], posts: answer.posts || [] });
   }
 
   return {

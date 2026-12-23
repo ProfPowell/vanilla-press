@@ -1,0 +1,67 @@
+/* The status bar (status-bar.js): one quiet line fixed to the bottom of the
+ * editor window. Save state, GitHub (the app only) and the counts on the left,
+ * separated by dots; the live state far right (the app only). Small muted
+ * type; red only for a problem (.error). The body keeps room for it. */
+:root {
+  --status-bar-h: 1.75rem;
+}
+
+body:has(status-bar) {
+  box-sizing: border-box;
+  padding-block-end: var(--status-bar-h);
+}
+
+status-bar {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--size-xs, 0.5rem);
+  box-sizing: border-box;
+  min-block-size: var(--status-bar-h);
+  padding: 0 var(--size-m, 1rem);
+  border-block-start: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-raised, var(--color-background));
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs, 0.75rem);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* VB may give elements a display that beats the UA [hidden] rule */
+status-bar [hidden] {
+  display: none !important;
+}
+
+status-bar .status-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+status-bar .status-item:empty {
+  display: none;
+}
+
+/* A dot between the left-hand items (the live item, after the spacer, has none) */
+status-bar .status-item:not(.status-live) ~ .status-item:not(.status-live)::before {
+  content: "·";
+  margin-inline-end: var(--size-xs, 0.5rem);
+  color: var(--color-text-muted);
+}
+
+status-bar .status-spacer {
+  flex: 1 1 0;
+}
+
+status-bar .status-live {
+  flex: none;
+}
+
+status-bar .error {
+  color: var(--color-error-text);
+}

@@ -42,7 +42,7 @@ export class EditorShell extends HTMLElement {
     // "Back to settings" in the block tree
     this.addEventListener('ast-close', () => this.toggleInspector(false));
 
-    // The header's save pill shows the save state (in the app and in vp serve)
+    // The status bar's save item shows the save state (in the app and in vp serve)
     window.__onSaveStatusChange = (status, message) => onSaveStatus(status, message);
 
     this.showSite();

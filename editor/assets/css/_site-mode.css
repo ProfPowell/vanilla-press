@@ -1,8 +1,8 @@
 /* The editor's top bar (the app, and vp serve): the vanilla seal, "← Posts"
- * and the site name (app only), the save pill, then Preview, Post settings,
+ * and the site name (app only), then Preview, Post settings,
  * the "⋯" menu and the primary button. It is an ink bar (.on-ink in
  * app/assets/brand-ui.css): the tokens below are its on-ink values, so its
- * buttons, save pill and focus ring read on ink, and Publish is vanilla with
+ * buttons and focus ring read on ink, and Publish is vanilla with
  * ink text. The "⋯" menu gets the page's tokens back. .has-header is set by site-mode.js in both; .site-mode
  * only in the app. .settings-hidden hides the Post settings panel (in vp
  * serve its doc browser and theme picker go with it). */
@@ -90,42 +90,6 @@ editor-shell.has-header .site-header {
 .site-header [hidden],
 .site-header button[hidden] {
   display: none !important;
-}
-
-/* The save state, as a pill; warning tone while a published post's edits are not live */
-.site-header .save-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 4px 10px;
-  border-radius: 999px;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-s);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.site-header .save-pill:empty {
-  display: none;
-}
-
-.site-header .save-pill::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.site-header .save-pill.warn {
-  background: var(--color-warning-subtle);
-  color: var(--color-warning-text);
-}
-
-.site-header .save-pill.error {
-  color: var(--color-error-text);
-  white-space: normal;
 }
 
 /* "Page theme: <name>": the open post has its own theme. The dot wears that

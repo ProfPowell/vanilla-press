@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   siteFromSearch, apiBase, displayMediaUrl, storedMediaUrl, backupOutcome, publishFailure,
-  keepPollingBackup, createLiveTracker, saveStateText, primaryAction, moreMenuItems, confirmText, savePill, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  keepPollingBackup, createLiveTracker, primaryAction, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
   saveErrorMessage, takeOverAsk, withTakeOver, TAKE_OVER_DECLINED,
 } from '../../editor/assets/js/site-context.js';
 
@@ -94,23 +94,6 @@ describe('editor site context', () => {
     });
   });
 
-  it('saveStateText: a published post with saved edits says they are not live yet', () => {
-    assert.equal(saveStateText('saved', { published: true, held: true }), 'Saved · not live yet');
-    assert.equal(saveStateText('backed-up', { published: true, held: true }), 'Backed up · not live yet');
-    assert.equal(saveStateText('saved', { published: true, held: false }), 'Saved');
-    assert.equal(saveStateText('backed-up', { published: true, held: false }), 'Backed up');
-    assert.equal(saveStateText('saved', { published: false, held: true }), 'Saved');
-    assert.equal(saveStateText('backed-up', { published: false, held: true }), 'Backed up');
-  });
-
-  it('saveStateText: notices from the save follow the state', () => {
-    const notices = ['Removed "bogus" from <x-one>: this version of the component doesn\'t have it.'];
-    assert.equal(saveStateText('saved', { published: false, held: false, notices }), `Saved · ${notices[0]}`);
-    assert.equal(saveStateText('backed-up', { published: true, held: true, notices: [...notices, 'Second.'] }),
-      `Backed up · not live yet · ${notices[0]} Second.`);
-    assert.equal(saveStateText('saved', { published: false, held: false, notices: [] }), 'Saved');
-  });
-
   it('primaryAction: Publish for a draft, Update for a published post', () => {
     assert.deepEqual(primaryAction({ status: 'published' }), { text: 'Update', action: 'update' });
     assert.deepEqual(primaryAction({ status: 'draft' }), { text: 'Publish', action: 'publish' });
@@ -171,14 +154,6 @@ describe('editor site context', () => {
       body: 'This removes the post and its page file. It can be recovered only from git history.',
       confirm: 'Delete post',
     });
-  });
-
-  it('savePill: warn exactly when the post is published and its edits are not live', () => {
-    assert.deepEqual(savePill('saved', { status: 'published' }, true), { text: 'Saved · not live yet', tone: 'warn' });
-    assert.deepEqual(savePill('backed-up', { status: 'published' }, true), { text: 'Backed up · not live yet', tone: 'warn' });
-    assert.deepEqual(savePill('saved', { status: 'published' }, false), { text: 'Saved', tone: 'plain' });
-    assert.deepEqual(savePill('saved', { status: 'draft' }, true), { text: 'Saved', tone: 'plain' });
-    assert.deepEqual(savePill('backed-up', { status: 'draft' }, false), { text: 'Backed up', tone: 'plain' });
   });
 
   it('actionPendingText names the running action', () => {

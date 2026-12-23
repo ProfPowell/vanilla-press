@@ -25,6 +25,7 @@ import { mountThemeRoutes } from './theme-routes.js';
 import { mountLayoutRoutes } from './layout-routes.js';
 import { layoutWritesPath } from './layout-writes.js';
 import { mountProgramRoutes } from './program-routes.js';
+import { mountExampleRoutes } from './examples-routes.js';
 import { mountSocialRoutes } from './social-routes.js';
 import { mountCatalogRoutes } from './catalog-routes.js';
 import { mountServiceRoutes } from './service-routes.js';
@@ -312,6 +313,7 @@ export async function startApp({
         site, ws, db, backup, writes, deps: git, liveRefs: createLivePrograms(ws.siteDir, git),
         programsUrl: () => programsUrl,
       });
+      mountExampleRoutes(router, prefix, { ws });
       mountSocialRoutes(router, prefix, {
         site, ws, db, backup, writes, deps: git, fetch: fetchImpl, cookSocial, marked,
       });

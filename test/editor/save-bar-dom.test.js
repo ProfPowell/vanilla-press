@@ -1,6 +1,7 @@
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
+import { readFileSync } from 'node:fs';
 
 // The save bar in a real DOM (linkedom).
 const win = parseHTML('<!doctype html><html><body></body></html>');
@@ -93,5 +94,123 @@ describe('save bar', () => {
     bar.show({ tone: 'error', text: 'Save failed', actions: [] });
     assert.deepEqual(labels(), []);
     assert.equal(bar.querySelector('ul'), null);
+  });
+});
+
+describe('save bar: result messages', () => {
+  afterEach(() => mock.timers.reset());
+
+  it('done clears after 6000 ms', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    fresh().notify({ tone: 'done', text: 'Published' });
+    assert.equal(bar.hidden, false);
+    assert.equal(bar.getAttribute('data-tone'), 'done');
+    assert.equal(bar.getAttribute('role'), 'status');
+    assert.ok(bar.textContent.includes('Published'));
+    mock.timers.tick(5999);
+    assert.equal(bar.hidden, false);
+    mock.timers.tick(1);
+    assert.equal(bar.hidden, true);
+    assert.equal(bar.textContent, '');
+  });
+
+  it('error stays (role=alert) until dismissed', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    fresh().notify({ tone: 'error', text: 'Build failed' });
+    mock.timers.tick(60000);
+    assert.equal(bar.hidden, false);
+    assert.equal(bar.getAttribute('role'), 'alert');
+    click('Dismiss');
+    assert.equal(bar.hidden, true);
+  });
+
+  it('warn and info stay', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    for (const tone of ['warn', 'info']) {
+      fresh().notify({ tone, text: 'x' });
+      mock.timers.tick(60000);
+      assert.equal(bar.hidden, false);
+    }
+  });
+
+  it('a new notify replaces the old, and the old done timer does not clear the new one', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    fresh().notify({ tone: 'done', text: 'Published' });
+    mock.timers.tick(4000);
+    bar.notify({ tone: 'error', text: 'Not updated' });
+    assert.ok(!bar.textContent.includes('Published'));
+    assert.ok(bar.textContent.includes('Not updated'));
+    mock.timers.tick(10000);
+    assert.equal(bar.hidden, false);
+    assert.ok(bar.textContent.includes('Not updated'));
+  });
+
+  it('details render as a list, behind a Details button', () => {
+    fresh().notify({ tone: 'error', text: 'Build failed', details: ['line one', 'line two'] });
+    const ul = bar.querySelector('ul');
+    assert.deepEqual([...ul.querySelectorAll('li')].map((l) => l.textContent), ['line one', 'line two']);
+    assert.equal(ul.hidden, true);
+    click('Details');
+    assert.equal(ul.hidden, false);
+  });
+
+  it('a link follows the text', () => {
+    fresh().notify({ tone: 'done', text: 'Live', link: 'https://x.test/a' });
+    const a = bar.querySelector('a');
+    assert.equal(a.getAttribute('href'), 'https://x.test/a');
+    assert.equal(a.getAttribute('target'), '_blank');
+  });
+
+  it('restore offer still works alongside: it wins, the notify waits and shows after', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    let restored = 0;
+    fresh().notify({ tone: 'done', text: 'Published' });
+    bar.showRestore({ kind: 'restore', at: AT }, { differences: [], onRestore() { restored++; }, onDiscard() {} });
+    assert.ok(bar.textContent.includes('Unsaved changes'));
+    assert.ok(!bar.textContent.includes('Published'));
+    bar.notify({ tone: 'warn', text: 'Saved (not connected to GitHub)' });
+    assert.ok(!bar.textContent.includes('Saved (not connected'), 'a notify does not replace a problem');
+    mock.timers.tick(20000); // the wait does not eat the 6 s
+    click('Restore');
+    assert.equal(restored, 1);
+    assert.equal(bar.hidden, false);
+    assert.ok(bar.textContent.includes('Saved (not connected to GitHub)'), 'the waiting notify shows');
+  });
+
+  it('a save problem replaces a shown notify; clear() brings it back with a fresh 6 s', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    fresh().notify({ tone: 'done', text: 'Published' });
+    mock.timers.tick(3000);
+    bar.show({ tone: 'error', text: 'Save failed', actions: [] });
+    assert.equal(bar.getAttribute('role'), 'alert');
+    mock.timers.tick(10000);
+    assert.ok(bar.textContent.includes('Save failed'));
+    bar.clear();
+    assert.ok(bar.textContent.includes('Published'));
+    mock.timers.tick(6000);
+    assert.equal(bar.hidden, true);
+  });
+
+  it('clear() with no waiting notify hides, as before', () => {
+    fresh().show({ tone: 'error', text: 'Save failed' });
+    bar.clear();
+    assert.equal(bar.hidden, true);
+  });
+
+  it('clearNotice(key) drops only a message with that key', () => {
+    fresh().notify({ tone: 'error', text: 'Backup', key: 'backup' });
+    bar.clearNotice('preview');
+    assert.equal(bar.hidden, false);
+    bar.clearNotice('backup');
+    assert.equal(bar.hidden, true);
+  });
+});
+
+describe('editor header', () => {
+  const html = readFileSync(new URL('../../editor/index.html', import.meta.url), 'utf8');
+  it('has no action-state line or report block (results go to the strip)', () => {
+    assert.ok(!html.includes('data-action-state'));
+    assert.ok(!html.includes('data-action-report'));
+    assert.ok(html.includes('<save-bar'));
   });
 });

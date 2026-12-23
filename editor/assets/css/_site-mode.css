@@ -114,21 +114,6 @@ editor-shell.has-header .site-header {
   background: var(--color-primary);
 }
 
-.site-header .action-state {
-  margin: 0;
-  font-size: var(--font-size-s);
-  color: var(--color-text-muted);
-}
-
-.site-header .action-state.error {
-  color: var(--color-error-text);
-}
-
-.site-header .action-state.done,
-.site-header .action-state.done a {
-  color: var(--color-success-text);
-}
-
 .site-header .header-actions {
   display: flex;
   flex-wrap: wrap;
@@ -250,40 +235,6 @@ editor-shell.has-header .site-header {
   background: var(--color-border-subtle);
 }
 
-/* Build log / conflicting files, under the header row */
-.site-header .action-report {
-  flex-basis: 100%;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--size-s);
-  font-size: var(--font-size-s);
-}
-
-.site-header .action-report[hidden] {
-  display: none !important;
-}
-
-.site-header .action-report > div {
-  flex: 1;
-  min-width: 0;
-}
-
-.site-header .action-report p {
-  margin: 0;
-}
-
-.site-header .action-report pre {
-  max-height: 16rem;
-  overflow: auto;
-  margin: var(--size-xs) 0 0;
-  padding: var(--size-s);
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-m);
-  font-size: var(--font-size-xs, 0.75rem);
-  white-space: pre-wrap;
-}
-
 /* The writing screen. In the app the panel is the post's settings only. */
 editor-shell.site-mode .fixture-tools,
 editor-shell.site-mode meta-panel .actions {
@@ -328,10 +279,6 @@ editor-shell.site-mode .editor-pane {
 .site-strip-note {
   color: var(--color-text-muted);
   font-size: var(--font-size-s);
-}
-
-.site-header .action-state:empty {
-  display: none;
 }
 
 /* The settings toggle while the panel is hidden and the cursor is in a
@@ -419,6 +366,15 @@ save-bar[data-tone="error"] {
   color: var(--color-error-text);
 }
 
+save-bar[data-tone="done"] {
+  background: var(--color-success-subtle, var(--color-surface-raised));
+  color: var(--color-success-text);
+}
+
+save-bar[data-tone="done"] a {
+  color: inherit;
+}
+
 save-bar[data-tone="info"] {
   background: var(--color-surface-raised, var(--color-warning-subtle));
   color: var(--color-text);
@@ -438,6 +394,9 @@ save-bar .save-bar-text {
 }
 
 save-bar .save-bar-differences {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
   margin: var(--size-xs, 0.5rem) 0 0;
   padding-left: var(--size-l, 1.5rem);
 }

@@ -160,22 +160,6 @@ export function metaEdited() {
 
 // --- Short posts (notes) ---
 
-/** The warnings, shown right above the Publish button in the header. */
-function showShortWarnings(warnings) {
-  const button = document.querySelector('[data-site-primary]');
-  if (!button) return;
-  let list = document.querySelector('[data-short-warnings]');
-  if (!list) {
-    list = document.createElement('ul');
-    list.className = 'short-header-warnings';
-    list.setAttribute('data-short-warnings', '');
-    list.setAttribute('role', 'status');
-    button.before(list);
-  }
-  list.replaceChildren(...warnings.map((w) => Object.assign(document.createElement('li'), { textContent: w })));
-  list.hidden = warnings.length === 0;
-}
-
 /** The panel under a short post's text: the Bluesky posts it will become. Made with the editor. */
 let shortComposer = null;
 
@@ -237,7 +221,7 @@ function syncShortPost({ focus = false } = {}) {
   const short = isShortPost(meta);
   shortComposer.el.hidden = !short;
   document.querySelector('.editor-pane')?.toggleAttribute('data-short-post', short);
-  if (!short) { showShortWarnings([]); setShareable(undefined); return shortComposer.clear(); }
+  if (!short) { setShareable(undefined); return shortComposer.clear(); }
   shortComposer.schedule();
   if (focus && editorView.state.doc.childCount > 1) {
     const pos = editorView.state.doc.firstChild.nodeSize + 1;
@@ -455,11 +439,10 @@ export function initEditor() {
   shortComposer = createComposer({
     api,
     getDoc: () => ({ id: getCurrentDocId(), blocks: toBlockAst(editorView.state.doc), access: getCurrentMeta().access }),
-    onAnswer: ({ shareable, warnings, posts = [] }) => {
+    onAnswer: ({ shareable, posts = [] }) => {
       // The status bar's Bluesky count: the longest post's (the one that would go over 300 first)
       blueskyCount = posts.reduce((most, p) => Math.max(most, Number(p.count) || 0), 0);
       showCounts();
-      showShortWarnings(warnings);
       setShareable(shareable);
       document.dispatchEvent(new CustomEvent('vp-shareable'));
     },
@@ -656,7 +639,6 @@ export async function loadDocument(id) {
     setCurrentDocId(doc.id);
     shortComposer?.clear(); // an answer for the note that was open must not show here
     blueskyCount = null;
-    showShortWarnings([]);
     setShareable(undefined);
     clearSaveNotes(); // notes belong to the post they were made in
     if (doc.meta) resetCurrentMeta(doc.meta);

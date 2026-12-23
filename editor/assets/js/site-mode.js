@@ -62,7 +62,12 @@ let els = null;
 let busy = false;
 /** The editor's last save status; `saved` right after `saving` is a real save, not a document load. */
 let lastStatus = 'saved';
-const backup = { timer: null, savedAt: 0 };
+const backup = { timer: null, savedAt: 0, noticed: '' };
+/** The strip message for a failed backup (so a later good backup drops just it). */
+const BACKUP_KEY = 'backup';
+const PREVIEW_KEY = 'preview';
+/** While an action runs: its pending text (Publishing…), shown on the primary button itself. */
+let pendingText = '';
 const live = createLiveTracker();
 let liveTimer = null;
 /** The open published post has saved edits that are not live yet (until Update). */
@@ -105,14 +110,11 @@ export function initSiteMode() {
     backText: header.querySelector('[data-back-text]'),
     rule: header.querySelector('[data-site-name-rule]'),
     siteName: header.querySelector('[data-site-name]'),
-    actionState: header.querySelector('[data-action-state]'),
     settings: header.querySelector('[data-settings-toggle]'),
     preview: header.querySelector('[data-site-preview]'),
     more: header.querySelector('[data-more-menu]'),
     primary: header.querySelector('[data-site-primary]'),
     confirm: shell.querySelector('[data-confirm]'),
-    report: header.querySelector('[data-action-report]'),
-    reportBody: header.querySelector('[data-action-report-body]'),
     status: shell.querySelector('status-bar'),
   };
 
@@ -135,7 +137,6 @@ export function initSiteMode() {
   els.preview.addEventListener('click', SITE ? preview : () => document.querySelector('meta-panel [data-preview]')?.click());
   els.primary.addEventListener('click', onPrimary);
   els.more.addEventListener('more-select', (e) => onMore(e.detail.id));
-  header.querySelector('[data-action-report-close]').addEventListener('click', clearReport);
   shell.addEventListener('component-settings-change', updateAttention);
 
   setSettingsHidden(readSettingsHidden(), false);
@@ -234,62 +235,34 @@ function updateAttention() {
   els.settings.setAttribute('aria-label', attention ? 'Settings panel (component settings available)' : 'Settings panel');
 }
 
-// --- Header text ---
+// --- Results: the message strip under the top bar ---
 
-/** Set the action slot (Publish, Preview) to `text`; kind: '' | 'done' | 'warn' | 'error'. */
-function show(el, text, kind = '') {
-  el.textContent = text;
-  el.className = ['action-state', kind].filter(Boolean).join(' ');
+/** The strip: <save-bar>, which also holds save problems (a problem wins; a result waits). */
+const strip = () => document.querySelector('save-bar');
+
+/**
+ * Show a result in the strip. Completed outcomes are 'done' (clear after 6 s);
+ * 'info' is a neutral note (a cancel); 'warn' and 'error' stay until dismissed or replaced.
+ * @param {'done'|'info'|'warn'|'error'} tone
+ * @param {string} text
+ * @param {{ details?: string[], link?: string, key?: string }} [extra]
+ */
+function notify(tone, text, extra = {}) {
+  strip()?.notify({ tone, text, ...extra });
 }
 
-/** Show `text` in a header slot with a link to `url`. */
-function showLink(el, text, url) {
-  show(el, '', 'done');
-  el.replaceChildren(`${text} `);
-  const a = document.createElement('a');
-  a.href = url;
-  a.target = '_blank';
-  a.rel = 'noopener';
-  a.textContent = url;
-  el.append(a);
+/** Drop the strip's message (only the one with `key`, when given). */
+function clearNotice(key) {
+  strip()?.clearNotice(key);
 }
 
 /**
- * Show details under the header: a message and either a log (in a <details>)
- * or a list of file names.
- * @param {string} message
- * @param {{ log?: string, files?: string[] }} [extra]
+ * Add the "item cards that show nothing" note (a warning that goes with an outcome) to a message:
+ * the strip holds one message, so the note rides with the outcome and the tone is at least 'warn'.
  */
-function showReport(message, { log, files } = {}) {
-  const body = [];
-  const p = document.createElement('p');
-  p.textContent = message;
-  body.push(p);
-  if (log) {
-    const details = document.createElement('details');
-    const summary = document.createElement('summary');
-    summary.textContent = 'Build log';
-    const pre = document.createElement('pre');
-    pre.textContent = log;
-    details.append(summary, pre);
-    body.push(details);
-  }
-  if (files?.length) {
-    const ul = document.createElement('ul');
-    for (const f of files) {
-      const li = document.createElement('li');
-      li.textContent = f;
-      ul.append(li);
-    }
-    body.push(ul);
-  }
-  els.reportBody.replaceChildren(...body);
-  els.report.hidden = false;
-}
-
-function clearReport() {
-  els.report.hidden = true;
-  els.reportBody.replaceChildren();
+function withCards(tone, text, extra, cardNote) {
+  if (!cardNote) return [tone, text, extra];
+  return [tone === 'error' ? 'error' : 'warn', `${text} ${cardNote.message}`, { ...extra, details: cardNote.items }];
 }
 
 // --- Save state and draft backup ---
@@ -315,8 +288,7 @@ export function onSaveStatus(status, message) {
         // This edit is not live: a Live link (or a running live check) is out of date.
         setHeld(true);
         cancelLive();
-        els.actionState.title = '';
-        show(els.actionState, '');
+        clearNotice();
       }
       els.status?.setSave('saved', savedNotices.join(' ') || undefined);
       if (SITE && realSave) watchBackup();
@@ -367,10 +339,22 @@ function watchBackup() {
     }
     if (lastStatus !== 'saved') return; // typing again, or an error: the next save polls again
     const outcome = status ? backupOutcome(status, backup.savedAt) : 'waiting';
-    if (outcome === 'backed-up') return setGitHub('connected');
+    if (outcome === 'backed-up') {
+      clearNotice(BACKUP_KEY);
+      backup.noticed = '';
+      return setGitHub('connected');
+    }
     if (outcome === 'not-connected') return setGitHub('not-connected');
     // An error may be from an earlier push: show it, but keep waiting for a newer push.
-    if (outcome === 'error') setGitHub('error', status.error);
+    if (outcome === 'error') {
+      setGitHub('error', status.error);
+      // The strip says it too (once per message: a repeat poll does not bring back a dismissed one)
+      const text = `Saved, but not backed up: ${status.error}`;
+      if (backup.noticed !== text) {
+        backup.noticed = text;
+        notify('error', text, { key: BACKUP_KEY });
+      }
+    }
     if (keepPollingBackup(outcome) && Date.now() - backup.savedAt < BACKUP_POLL_FOR_MS) {
       backup.timer = setTimeout(tick, BACKUP_POLL_MS);
     }
@@ -404,8 +388,7 @@ export function onMetaUpdate(meta) {
     liveTimer = null;
     blueskyKnown = null; // Services may have changed since the last post
     setHeld(false);
-    els.actionState.title = '';
-    show(els.actionState, '');
+    clearNotice();
     if (SITE) loadHeld(getCurrentDocId());
   }
   refreshPrimary(meta);
@@ -438,7 +421,7 @@ function primaryLabel(meta) {
 /** The primary button's text and disabled state, from the meta and `live` (disabled too while an action runs). */
 function refreshPrimary(meta = getCurrentMeta()) {
   if (!els) return;
-  els.primary.textContent = primaryLabel(meta);
+  els.primary.textContent = pendingText || primaryLabel(meta);
   els.primary.disabled = busy || primaryAction(meta, liveState).disabled;
 }
 
@@ -523,21 +506,22 @@ async function runAction(action, { deleteBluesky } = {}) {
   if (busy) return;
   busy = true;
   els.primary.disabled = true;
-  clearReport();
+  clearNotice();
   cancelLive();
   try {
     // Save first (creates a new post; stops on a conflict or a rejected save)
     // Publish / Update ask again about a page Vanilla Press didn't make at a held address
     if (!(await saveDocument({ askAgain: action !== 'unpublish' }))) {
       const what = { publish: 'published', update: 'updated', unpublish: 'unpublished' }[action];
-      show(els.actionState, `Not ${what}: the post is not saved`, 'error');
+      notify('error', `Not ${what}: the post is not saved`);
       return;
     }
     const docId = getCurrentDocId();
     const savesAtAction = saveCount;
     const chosen = await chooseShare(action, docId);
-    if (!chosen.go) return show(els.actionState, action === 'update' ? 'Not updated' : 'Not published');
-    show(els.actionState, actionPendingText(action));
+    if (!chosen.go) return notify('info', action === 'update' ? 'Not updated' : 'Not published');
+    pendingText = actionPendingText(action);
+    refreshPrimary();
     let result;
     try {
       const call = { publish: api.publishDocument, update: api.updatePost, unpublish: api.unpublishDocument }[action];
@@ -559,12 +543,12 @@ async function runAction(action, { deleteBluesky } = {}) {
           return attempt({ ...extra, share: { kind: 'short', later: true } });
         }
       };
-      const notDone = () => show(els.actionState, action === 'update' ? 'Not updated' : 'Not published');
+      const notDone = () => notify('info', action === 'update' ? 'Not updated' : 'Not published');
       try {
         result = await attempt({});
         if (result === TAKE_OVER_DECLINED) return notDone();
-        if (result?.bluesky409 !== undefined) return show(els.actionState, updateRefusedLine(result.bluesky409), 'error');
-        if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
+        if (result?.bluesky409 !== undefined) return notify('error', updateRefusedLine(result.bluesky409));
+        if (result === null) return notify('warn', 'Not published: the post stays a draft');
       } catch (err) {
         // Media more restricted than the post: nothing was done; go on only if the owner confirms.
         const warnings = err?.status === 409 ? err.data?.accessWarnings : null;
@@ -572,8 +556,8 @@ async function runAction(action, { deleteBluesky } = {}) {
         if (!(await els.confirm.ask(accessWarningText(warnings, action)))) return notDone();
         result = await attempt({ confirmAccessWarnings: true });
         if (result === TAKE_OVER_DECLINED) return notDone();
-        if (result?.bluesky409 !== undefined) return show(els.actionState, updateRefusedLine(result.bluesky409), 'error');
-        if (result === null) return show(els.actionState, 'Not published: the post stays a draft');
+        if (result?.bluesky409 !== undefined) return notify('error', updateRefusedLine(result.bluesky409));
+        if (result === null) return notify('warn', 'Not published: the post stays a draft');
       }
     } catch (err) {
       return await showPublishError(err, action, docId, savesAtAction);
@@ -583,34 +567,33 @@ async function runAction(action, { deleteBluesky } = {}) {
     // The server changed status (and published date): load it back
     await loadDocument(docId);
     document.querySelector('doc-browser')?.refresh();
-    // Item cards that will show nothing: the post is out; tell the owner without blocking.
-    if (action !== 'unpublish' && result.cardWarnings?.length) {
-      const note = cardWarningText(result.cardWarnings, action);
-      showReport(note.message, { files: note.items });
-    }
+    // Item cards that will show nothing: the post is out; the outcome's message carries the note
+    const cardNote = action !== 'unpublish' && result.cardWarnings?.length ? cardWarningText(result.cardWarnings, action) : null;
+    const finish = (tone, text, extra = {}) => notify(...withCards(tone, text, extra, cardNote));
 
     if (result.status === 'saved') {
       // Committed on this computer, not pushed: red until a later push (the next backup) goes through
       setGitHub('not-pushed');
-      return show(els.actionState, 'Saved (not connected to GitHub)');
+      return finish('warn', 'Saved (not connected to GitHub)');
     }
-    if (action === 'unpublish') return show(els.actionState, result.blueskyNotDeleted ? NOT_DELETED_LINE : 'Unpublished', 'done');
-    if (action === 'update' && result.blueskyNotDeleted) return show(els.actionState, NOT_DELETED_UPDATE_LINE, 'done');
+    if (action === 'unpublish') return result.blueskyNotDeleted ? finish('warn', NOT_DELETED_LINE) : finish('done', 'Unpublished');
+    if (action === 'update' && result.blueskyNotDeleted) return finish('warn', NOT_DELETED_UPDATE_LINE);
     // A friends or private post is not on the public URL: there is nothing to poll.
-    if (result.restricted) return show(els.actionState, restrictedDoneText(action, result.access), 'done');
+    if (result.restricted) return finish('done', restrictedDoneText(action, result.access));
     const note = result.blueskyNotEdited ? NOT_EDITED_LINE : '';
     if (!result.url) {
-      if (note) return show(els.actionState, note, 'done');
+      if (note) return finish('warn', note);
       const done = action === 'update' ? 'Updated' : 'Published';
-      return show(els.actionState, `${done} and pushed (set siteUrl to check when it is live)`, 'done');
+      return finish('done', `${done} and pushed (set siteUrl to check when it is live)`);
     }
     if (!after.watchLive) {
       // An edit saved while this ran is not in it: Live would be wrong for what you see.
-      return show(els.actionState, `${action === 'update' ? 'Updated' : 'Published'}; your newest edits are not live yet: click Update`);
+      return finish('warn', `${action === 'update' ? 'Updated' : 'Published'}; your newest edits are not live yet: click Update`);
     }
-    watchLive(docId, result.url, action, note);
+    watchLive(docId, result.url, action, note, cardNote);
   } finally {
     busy = false;
+    pendingText = '';
     refreshPrimary();
   }
 }
@@ -632,52 +615,39 @@ async function showPublishError(err, action, docId, savesAtAction) {
     await loadDocument(docId);
     document.querySelector('doc-browser')?.refresh();
   }
-  show(els.actionState, failure.message, 'error');
   if (failure.log !== undefined) {
-    showReport(action === 'update'
+    notify('error', action === 'update'
       ? 'Build failed. Nothing was pushed, and the live site still has the previous version.'
-      : "Build failed. Nothing was pushed, and the post's status is unchanged.", { log: failure.log });
+      : "Build failed. Nothing was pushed, and the post's status is unchanged.", { details: String(failure.log).split('\n') });
   } else if (failure.files) {
-    showReport(`${failure.message.replace(/\.$/, '')}. Conflicting files:`, { files: failure.files });
+    notify('error', `${failure.message.replace(/\.$/, '')}. Conflicting files:`, { details: failure.files });
+  } else {
+    notify('error', failure.message);
   }
 }
 
 /**
  * Poll the live check every 10 s for up to 300 s, showing the result in the
- * action slot (the action's pending text until then; a friends or private post
- * ends at once, not checked live). Opening another post, or saving an edit to
- * this one, cancels it.
+ * strip (an info message until then; a friends or private post ends at once,
+ * not checked live). Opening another post, or saving an edit to this one,
+ * cancels it.
  */
-function watchLive(docId, url, action, note = '') {
-  const pendingText = actionPendingText(action);
+function watchLive(docId, url, action, note = '', cardNote = null) {
   const token = live.start(docId);
-  const el = els.actionState;
   const started = Date.now();
-  show(el, pendingText);
-  el.title = 'Pushed to GitHub; waiting for the site to update';
+  const finish = (tone, text, extra = {}) => notify(...withCards(tone, text, extra, cardNote));
+  finish('info', `${actionPendingText(action)} Pushed to GitHub; waiting for the site to update`);
   const tick = async () => {
     liveTimer = null;
     if (!live.current(token)) return;
     try {
       const res = await api.getLive(docId);
       if (!live.current(token)) return;
-      if (res.restricted) {
-        el.title = '';
-        return show(el, restrictedDoneText(action, res.access));
-      }
-      if (res.live) {
-        el.title = '';
-        return showLink(el, note ? `${note} Live` : 'Live', res.url || url);
-      }
-      if (!res.url && !url) {
-        el.title = '';
-        return show(el, 'Pushed (set siteUrl to check when it is live)');
-      }
+      if (res.restricted) return finish('done', restrictedDoneText(action, res.access));
+      if (res.live) return finish('done', note ? `${note} Live` : 'Live', { link: res.url || url });
+      if (!res.url && !url) return finish('done', 'Pushed (set siteUrl to check when it is live)');
     } catch { /* try again */ }
-    if (Date.now() - started >= LIVE_POLL_FOR_MS) {
-      el.title = '';
-      return show(el, 'Still deploying, check Cloudflare');
-    }
+    if (Date.now() - started >= LIVE_POLL_FOR_MS) return finish('warn', 'Still deploying, check Cloudflare');
     liveTimer = setTimeout(tick, LIVE_POLL_MS);
   };
   tick();
@@ -772,25 +742,25 @@ async function onMore(id) {
 /** Delete the open post (the server refuses a published one: its text is shown), then leave the editor. */
 async function deleteCurrent() {
   const docId = getCurrentDocId();
-  if (!docId || docId === 'doc_new') return show(els.actionState, 'This post is not saved yet', 'error');
-  clearReport();
+  if (!docId || docId === 'doc_new') return notify('error', 'This post is not saved yet');
+  clearNotice();
   try {
     await deleteDoc(docId);
   } catch (err) {
-    return show(els.actionState, err.message, 'error');
+    return notify('error', err.message);
   }
   if (SITE) {
     window.location.href = els.back.href;
     return;
   }
   document.querySelector('doc-browser')?.refresh();
-  show(els.actionState, 'Deleted', 'done');
+  notify('done', 'Deleted');
 }
 
 // --- Preview ---
 
 async function preview() {
-  clearReport();
+  clearNotice();
   // Open the tab now (still inside the click, so it is not blocked as a
   // popup), then point it at the page once it is built.
   const tab = window.open('about:blank', '_blank');
@@ -802,10 +772,11 @@ async function preview() {
   } catch { /* another origin: leave it blank */ }
   const fail = (text) => {
     tab?.close();
-    show(els.actionState, text, 'error');
+    notify('error', text);
   };
   if (!(await saveDocument())) return fail('Preview needs the post saved first');
-  show(els.actionState, 'Building preview…');
+  // Pending text goes to the strip (info); the Preview button keeps its label
+  notify('info', 'Building preview…', { key: PREVIEW_KEY });
   let result;
   try {
     result = await api.previewDocument(getCurrentDocId());
@@ -816,7 +787,7 @@ async function preview() {
     const last = String(result.log || '').trim().split('\n').filter(Boolean).pop() || 'the build failed';
     return fail(`Preview failed: ${last}`);
   }
-  show(els.actionState, '');
+  clearNotice(PREVIEW_KEY);
   if (tab) tab.location.href = result.url;
   else window.open(result.url, '_blank');
 }

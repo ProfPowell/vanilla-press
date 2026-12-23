@@ -35,7 +35,7 @@
 
 import {
   SITE, backupOutcome, publishFailure, keepPollingBackup, createLiveTracker,
-  primaryAction, backLink, docNoun, moreMenuItems, confirmText, actionPendingText, publishFailureNotice, LIVE_NOTICE_KEY, afterAction, heldOnLoad, restrictedDoneText,
+  primaryAction, backLink, docNoun, moreMenuItems, confirmText, actionPendingText, publishFailureNotice, LIVE_NOTICE_KEY, afterAction, heldOnLoad, heldAfterSave, restrictedDoneText,
   withTakeOver, TAKE_OVER_DECLINED,
 } from './site-context.js';
 import { api } from './api-client.js';
@@ -288,7 +288,8 @@ export function onSaveStatus(status, message) {
       if (realSave) saveCount++;
       if (SITE && realSave && getCurrentMeta()?.status === 'published') {
         // This edit is not live: a Live link (or a running live check) is out of date.
-        setHeld(true);
+        // The save's answer (showLive runs first) says whether it is: an undo can make it live again.
+        setHeld(heldAfterSave(liveState));
         cancelLive();
         clearNotice(LIVE_NOTICE_KEY); // only the Live / outcome message; a problem stays until dismissed
       }
@@ -490,7 +491,7 @@ async function loadHeld(docId) {
   if (!docId || meta?.status !== 'published') return;
   let state = null;
   try { state = await api.getDocumentState(docId); } catch { return; }
-  if (getCurrentDocId() !== docId || !heldOnLoad(getCurrentMeta(), state)) return;
+  if (getCurrentDocId() !== docId || !heldOnLoad(getCurrentMeta(), state, liveState)) return;
   setHeld(true);
 }
 

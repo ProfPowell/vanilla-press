@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   siteFromSearch, apiBase, displayMediaUrl, storedMediaUrl, backupOutcome, publishFailure,
-  keepPollingBackup, createLiveTracker, primaryAction, backLink, docNoun, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, restrictedDoneText,
+  keepPollingBackup, createLiveTracker, primaryAction, backLink, docNoun, moreMenuItems, confirmText, actionPendingText, afterAction, heldOnLoad, heldAfterSave, restrictedDoneText,
   saveErrorMessage, takeOverAsk, withTakeOver, TAKE_OVER_DECLINED,
 } from '../../editor/assets/js/site-context.js';
 
@@ -224,6 +224,15 @@ describe('editor site context', () => {
     assert.equal(heldOnLoad({ status: 'published' }, { notLive: false }), false);
     assert.equal(heldOnLoad({ status: 'draft' }, { notLive: true }), false);
     assert.equal(heldOnLoad({ status: 'published' }, null), false);
+    // The document's own live answer wins: a page whose content is what was published is not held
+    assert.equal(heldOnLoad({ status: 'published' }, { notLive: true }, 'live'), false);
+    assert.equal(heldOnLoad({ status: 'published' }, { notLive: true }, 'live-changed'), true);
+  });
+
+  it("heldAfterSave: a save of a published post is held unless its answer says it is live (an undo back to what was published)", () => {
+    assert.equal(heldAfterSave('live-changed'), true);
+    assert.equal(heldAfterSave('live'), false);
+    assert.equal(heldAfterSave(undefined), true); // no answer: as before, held
   });
 });
 

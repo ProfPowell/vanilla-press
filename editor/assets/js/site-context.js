@@ -211,12 +211,26 @@ export function afterAction(savesAtAction, savesNow) {
 
 /**
  * Whether a post opened with saved edits that are not live yet (GET .../state).
+ * The document's own `live` answer wins: `live` means its content is what was
+ * published (the page file can differ from the pushed one by its dates alone).
  * @param {{ status?: string }|null} meta
  * @param {{ notLive?: boolean }|null} state
+ * @param {'draft'|'live'|'live-changed'} [live]
  * @returns {boolean}
  */
-export function heldOnLoad(meta, state) {
-  return meta?.status === 'published' && state?.notLive === true;
+export function heldOnLoad(meta, state, live) {
+  return meta?.status === 'published' && state?.notLive === true && live !== 'live';
+}
+
+/**
+ * Whether a real save of a published post leaves edits that are not live
+ * (the settings panel's note). The save's `live` answer decides: an undo back
+ * to what was published is `live` again, so nothing is held. No answer: held.
+ * @param {'draft'|'live'|'live-changed'|undefined} live
+ * @returns {boolean}
+ */
+export function heldAfterSave(live) {
+  return live !== 'live';
 }
 
 /**

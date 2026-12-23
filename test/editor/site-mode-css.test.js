@@ -69,3 +69,17 @@ describe('status bar css', () => {
     assert.match(main, /@import "\.\/_status-bar\.css" layer\(editor\);/);
   });
 });
+
+describe('pickers host css', () => {
+  const chars = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'editor', 'assets', 'css', '_chars.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  // The host is appended to the body, a flex column in both editors: in the flow it
+  // took a 24px band above the status bar and shrank the editor.
+  it('.char-insert-host takes no room in the page', () => {
+    const rule = [...chars.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) => m[1].trim() === '.char-insert-host');
+    assert.ok(rule, 'no .char-insert-host rule');
+    assert.match(rule[2], /position:\s*fixed/);
+    assert.match(rule[2], /block-size:\s*0/);
+    assert.match(rule[2], /inline-size:\s*0/);
+  });
+});

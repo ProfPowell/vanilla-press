@@ -82,7 +82,17 @@
 /* THE PICKERS' HOST (chars/char-insert.js)
    No visible triggers: the / menus, the format toolbar and the shortcuts open the pickers.
    The emoji picker's own trigger is an invisible anchor moved to the caret
-   (VB places its panel under it); the note is for screen readers only. */
+   (VB places its panel under it); the note is for screen readers only.
+   The host is out of the flow: in the body's flex column it took a band above
+   the status bar. Its panels are popovers or fixed, so a 0×0 host clips nothing. */
+.char-insert-host {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 0;
+  block-size: 0;
+}
+
 .char-insert-host .char-insert-anchor {
   position: fixed;
   inline-size: 1px;

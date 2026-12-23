@@ -83,3 +83,25 @@ describe('pickers host css', () => {
     assert.match(rule[2], /inline-size:\s*0/);
   });
 });
+
+describe('the message strip sits under the top bar', () => {
+  const site = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = (selector) => [...site.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter((m) => m[1].split(',').map((s) => s.trim()).includes(selector)).map((m) => m[2]);
+  const areas = (decls) => [...(decls.match(/grid-template-areas:([^;]*);/)?.[1] || '').matchAll(/"([^"]*)"/g)].map((m) => m[1].trim().split(/\s+/)[0]);
+  // Without an area the strip was auto-placed in a row after the editor: at the bottom of the window.
+  it('save-bar has the strip area', () => {
+    assert.ok(rules('editor-shell.has-header > save-bar').some((d) => /grid-area:\s*strip/.test(d)));
+  });
+  for (const selector of ['editor-shell.has-header', 'editor-shell.has-header.settings-hidden']) {
+    it(`${selector}: header, then strip, then the editor`, () => {
+      const order = rules(selector).map(areas).find((a) => a.length);
+      assert.deepEqual(order.slice(0, 3), ['header', 'strip', 'editor']);
+    });
+  }
+  it('the phone layout keeps the strip under the header', () => {
+    const phone = site.slice(site.indexOf('@media (max-width: 48rem)'));
+    const m = phone.match(/editor-shell\.has-header\.settings-hidden\s*\{([^}]*)\}/);
+    assert.deepEqual(areas(m[1]), ['header', 'strip', 'editor', 'sidebar']);
+  });
+});

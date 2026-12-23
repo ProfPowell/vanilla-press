@@ -13,10 +13,12 @@
   display: none !important;
 }
 
+/* The message strip (save-bar) has its own row under the header: 0 high while hidden */
 editor-shell.has-header {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-areas:
     "header  header"
+    "strip   strip"
     "editor  sidebar";
 }
 
@@ -24,7 +26,12 @@ editor-shell.has-header.settings-hidden {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "header"
+    "strip"
     "editor";
+}
+
+editor-shell.has-header > save-bar {
+  grid-area: strip;
 }
 
 editor-shell.has-header.settings-hidden .settings-panel {
@@ -318,9 +325,10 @@ editor-shell.site-mode .editor-pane {
   editor-shell.has-header,
   editor-shell.has-header.settings-hidden {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto;
+    grid-template-rows: auto auto auto auto;
     grid-template-areas:
       "header"
+      "strip"
       "editor"
       "sidebar";
     overflow: visible;

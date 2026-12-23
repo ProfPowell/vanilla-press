@@ -31,3 +31,31 @@ describe('ComponentView: theme-picker preview', () => {
     }
   });
 });
+
+describe('ComponentView: example-file attributes', () => {
+  it('the live element never gets them, while the node keeps them', async () => {
+    const cases = {
+      'code-block': { src: '/e/a.js', language: 'js' },
+      'browser-window': { src: '/e/a.html', url: 'https://x.test' },
+      'code-playground': { 'html-src': '/a.html', 'css-src': '/a.css', 'js-src': '/a.js' },
+      'terminal-window': { 'session-src': '/s.session', title: 'T' },
+    };
+    const { syncAttributes } = await import('../../editor/assets/js/component-loader.js');
+    for (const [tag, attrs] of Object.entries(cases)) {
+      const view = await render(tag, attrs);
+      for (const name of Object.keys(attrs).filter((n) => /src$/.test(n))) {
+        assert.equal(view.el.hasAttribute(name), false, `${tag} ${name}`);
+      }
+      assert.equal(view.node.attrs.attrs[Object.keys(attrs)[0]], Object.values(attrs)[0]);
+      // an update keeps them off too
+      const next = leaf(tag, { ...attrs, extra: 'x' });
+      view.update(next);
+      for (const name of Object.keys(attrs).filter((n) => /src$/.test(n))) assert.equal(view.el.hasAttribute(name), false);
+      assert.ok(view.el.hasAttribute('extra'));
+      view.destroy();
+    }
+    const pdf = await render('pdf-viewer', { src: '/media/a.pdf' });
+    assert.equal(pdf.el.getAttribute('src'), '/media/a.pdf');
+    pdf.destroy();
+  });
+});
